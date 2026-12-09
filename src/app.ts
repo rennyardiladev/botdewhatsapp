@@ -6,6 +6,17 @@ import { TenantManager } from './core/TenantManager.js';
 import { TenantQueue } from './core/TenantQueue.js';
 import { createHttpApp } from './http.js';
 
+// Si un envio de WhatsApp falla (por ejemplo un 500 del servidor al enviar), el error no puede
+// tumbar el bot entero: queda el motivo en el log y el proceso sigue atendiendo los demas mensajes.
+process.on('unhandledRejection', (motivo) => {
+  const detalle = motivo instanceof Error ? (motivo.stack ?? motivo.message) : motivo;
+  console.error('[app] promesa rechazada sin manejar, el bot sigue vivo:', detalle);
+});
+process.on('uncaughtException', (error) => {
+  const detalle = error instanceof Error ? (error.stack ?? error.message) : error;
+  console.error('[app] excepcion sin capturar, el bot sigue vivo:', detalle);
+});
+
 const dataDir = path.resolve(process.env.DATA_DIR ?? './data');
 await mkdir(dataDir, { recursive: true });
 const db = new Database(path.join(dataDir, 'saas.sqlite'));
