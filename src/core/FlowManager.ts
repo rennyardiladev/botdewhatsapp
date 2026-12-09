@@ -687,6 +687,10 @@ function clasificarIntencion(entrada: string): string | null {
     ? { candidato: mejor.id, crudo: mejor.crudo, final: mejor.final }
     : { candidato: 'ninguno', crudo: 0, final: 0 };
 
+  // Preguntar por el IVA tiene su propia respuesta: 16% en Venezuela y los precios del catalogo van sin IVA.
+  // Va antes de precios y de factura, salvo que pidan factura fiscal (eso lo contesta factura_iva).
+  if (/\b(iva|impuesto|impuestos)\b/.test(texto) && !/\b(factura|facturas|fiscal|rut|nit)\b/.test(texto)) return 'iva_16';
+
   // Nombrar un modelo del catalogo se contesta con ese modelo, antes de catalogo/precios/producto.
   const modelo = detectarModelo(texto);
   if (modelo) return modelo;
@@ -900,14 +904,14 @@ async function cargarArchivosIntencion(dir: string): Promise<number> {
 }
 
 /** Version publicada de las intenciones; si cambia, el bot vuelve a bajarlas. */
-const VERSION_INTENCIONES = (process.env.INTENCIONES_VERSION ?? 'v4').trim() || 'v4';
+const VERSION_INTENCIONES = (process.env.INTENCIONES_VERSION ?? 'v5').trim() || 'v5';
 
 /** Cuantas notas de voz se esperan en el disco; si hay menos, se vuelve a bajar el paquete. */
-const AUDIOS_ESPERADOS = Number(process.env.INTENCIONES_AUDIOS ?? '642') || 642;
+const AUDIOS_ESPERADOS = Number(process.env.INTENCIONES_AUDIOS ?? '648') || 648;
 
 /** De donde sale el paquete (tar.gz con los .ogg adentro). Se puede cambiar con una variable de entorno. */
 /** El paquete vive como archivo del release "audios-560" del repo de archivos del negocio. */
-const PAQUETE_POR_DEFECTO = 'https://github.com/rennyardiladev/fabrica-peluches-assets/releases/download/audios-642/1-voz642.tar.gz';
+const PAQUETE_POR_DEFECTO = 'https://github.com/rennyardiladev/fabrica-peluches-assets/releases/download/audios-648/1-voz648.tar.gz';
 
 function paqueteIntenciones(): string {
   return (process.env.INTENCIONES_PAQUETE_URL ?? PAQUETE_POR_DEFECTO).trim();
@@ -1430,4 +1434,4 @@ async function prepararArchivos(): Promise<void> {
       console.log('[archivos] ok', ruta, info.size);
     } catch { /* ignorar */ }
   }
-     }
+}
