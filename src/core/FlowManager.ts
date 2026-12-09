@@ -46,6 +46,34 @@ export function typingDelayMs(length: number): number {
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
+// --- Ritmo entre mensajes: pausas variables para que WhatsApp no lo tome por un bot ---
+// Se apaga con RITMO_HUMANO=off. Cada pausa sale distinta a proposito.
+export const RITMO_ANTES_MIN_MS = 1200;   // antes del primer mensaje de la respuesta
+export const RITMO_ANTES_MAX_MS = 3200;
+export const RITMO_ENTRE_MIN_MS = 800;    // entre dos mensajes de la misma respuesta
+export const RITMO_ENTRE_MAX_MS = 2200;
+export const RITMO_DOC_MIN_MS = 2000;     // antes del primer documento (el PDF tarda en subir)
+export const RITMO_DOC_MAX_MS = 4000;
+export const RITMO_PARTE_MIN_MS = 500;    // entre un documento y el siguiente
+export const RITMO_PARTE_MAX_MS = 1400;
+
+const ritmoEnabled = (): boolean =>
+  !['off', 'false', '0', 'no'].includes((process.env.RITMO_HUMANO ?? 'on').trim().toLowerCase());
+
+/** Pausa con variacion aleatoria, y deja la espera en el log para poder verificarla. */
+async function pausaHumana(minMs: number, maxMs: number, motivo: string): Promise<void> {
+  if (!ritmoEnabled()) return;
+  const ms = Math.round(minMs + Math.random() * Math.max(0, maxMs - minMs));
+  if (ms <= 0) return;
+  console.log('[ritmo] espera ' + ms + ' ms ' + motivo);
+  await sleep(ms);
+}
+
+/** Marca el estado del chat (escribiendo / grabando / en pausa). Nunca rompe la respuesta. */
+async function presencia(sock: WASocket, jid: string, tipo: 'composing' | 'recording' | 'paused'): Promise<void> {
+  try { await sock.sendPresenceUpdate(tipo, jid); } catch { /* si WhatsApp falla, se sigue igual */ }
+}
+
 // --- Notas de voz: transcribir el audio del cliente y responder con nota de voz ---
 // Transcripción: gratis con Groq (clave gratuita, sin tarjeta). Sin GROQ_API_KEY los audios se
 // ignoran igual que antes. Se apaga con TRANSCRIBE_AUDIO=off.
@@ -811,18 +839,21 @@ export class FlowManager implements Plugin {
       const intencion = clasificarIntencion(text);
       if (intencion) {
         const jidVoz = msg.key.remoteJid!;
-        try { await sock.sendPresenceUpdate('recording', jidVoz); } catch { /* ignorar */ }
-        if (humanizeEnabled()) await sleep(MIN_DELAY_MS);
+        await presencia(sock, jidVoz, 'recording');
+        // Primero se lee el mensaje y se "graba" la respuesta: esa pausa inicial tambien es variable.
+        await pausaHumana(RITMO_ANTES_MIN_MS, RITMO_ANTES_MAX_MS, 'antes de la nota de voz');
         const enviada = await enviarVozIntencion(sock, jidVoz, intencion);
-        try { await sock.sendPresenceUpdate('paused', jidVoz); } catch { /* ignorar */ }
+        await presencia(sock, jidVoz, 'paused');
         // Pedir el catalogo o la ubicacion se contesta con la informacion completa, aunque falle la nota de voz.
         if (intencion === 'catalogo_link') {
+          await pausaHumana(RITMO_ENTRE_MIN_MS, RITMO_ENTRE_MAX_MS, 'entre la nota de voz y el enlace');
           await enviarTexto(sock, jidVoz, 'Catálogo completo con modelos, medidas y precios: https://fabricadepeluchesmundodisney.com/peluches');
           await maybeSendDocuments(sock, jidVoz, ['catalogo'], true);
           return true;
         }
         // Si la nota de voz de ubicacion no salio, la ciudad va en texto desde la variable UBICACION.
         if (intencion === 'ubicacion' && !enviada) {
+          await pausaHumana(RITMO_ENTRE_MIN_MS, RITMO_ENTRE_MAX_MS, 'entre la nota de voz y el texto');
           await enviarTexto(sock, jidVoz, 'Estamos en ' + ubicacionTexto() + '. Hacemos envíos a todo el país.');
           return true;
         }
@@ -838,7 +869,8 @@ export class FlowManager implements Plugin {
           'FALLBACK_RESPONSE',
           'Perdona, esa no te la sé responder con exactitud y prefiero no darte un dato equivocado. ¿Quieres que te pase con una persona del equipo?'
         );
-        await sock.sendMessage(msg.key.remoteJid!, { text: personalize(fallback, msg.pushName) });
+        await pausaHumana(RITMO_ANTES_MIN_MS, RITMO_ANTES_MAX_MS, 'antes de responder el fallback');
+        await enviarTexto(sock, msg.key.remoteJid!, personalize(fallback, msg.pushName));
         return true;
       }
       const temas = candidatos.filter(x => !esSaludo(x.rule.trigger));
@@ -875,8 +907,10 @@ export class FlowManager implements Plugin {
           } catch { /* la reacción nunca debe impedir la respuesta */ }
         }
         // Se ve "grabando audio" mientras se prepara la respuesta.
-        try { await sock.sendPresenceUpdate('recording', jid); } catch { /* ignorar */ }
+        await presencia(sock, jid, 'recording');
+        // La espera crece con el largo de la respuesta, con un piso y un techo.
         if (human) await sleep(typingDelayMs(reply.length));
+        else await pausaHumana(RITMO_ANTES_MIN_MS, RITMO_ANTES_MAX_MS, 'antes de responder');
         if (soloSaludo) {
           await enviarVoz(sock, jid, VOZ_SALUDO);
         } else if (esHumano) {
@@ -886,13 +920,13 @@ export class FlowManager implements Plugin {
         } else {
           await enviarVoz(sock, jid, VOZ_ESPERA);
         }
-        try {
-          await sock.sendMessage(jid, { text: reply });
-        } finally {
-          try { await sock.sendPresenceUpdate('paused', jid); } catch { /* ignorar */ }
-        }
+        await pausaHumana(RITMO_ENTRE_MIN_MS, RITMO_ENTRE_MAX_MS, 'entre la nota de voz y el texto');
+        await enviarTexto(sock, jid, reply);
         await maybeSendDocuments(sock, jid, elegidos.map(x => x.rule.trigger));
-        if (!soloSaludo && !esHumano) await enviarVoz(sock, jid, VOZ_CIERRE);
+        if (!soloSaludo && !esHumano) {
+          await pausaHumana(RITMO_ENTRE_MIN_MS, RITMO_ENTRE_MAX_MS, 'antes de la nota de cierre');
+          await enviarVoz(sock, jid, VOZ_CIERRE);
+        }
       return true;
     });
   }
@@ -938,10 +972,13 @@ function scoreRule(entrada: string, rule: FlowRule): number {
 
 // Texto de apoyo: un envio de texto no debe tumbar la respuesta si WhatsApp devuelve error.
 async function enviarTexto(sock: WASocket, jid: string, texto: string): Promise<void> {
+  await presencia(sock, jid, 'composing');
   try {
     await sock.sendMessage(jid, { text: texto });
   } catch (error) {
     console.error('[texto] no pude enviar el mensaje:', error instanceof Error ? error.message : error);
+  } finally {
+    await presencia(sock, jid, 'paused');
   }
 }
 
@@ -965,13 +1002,24 @@ async function maybeSendDocuments(sock: WASocket, jid: string, triggers: string[
     { ruta: process.env.CATALOGO_PELUCHES_PATH ?? path.join(carpetaAssets(), 'catalogos', 'catalogo-peluches.pdf'), nombre: 'Catalogo-Peluches-2026.pdf' },
     { ruta: process.env.CATALOGO_COJINES_PATH ?? path.join(carpetaAssets(), 'catalogos', 'catalogo-cojines.pdf'), nombre: 'Catalogo-Cojines-2026.pdf' }
   ];
+  let primero = true;
   for (const documento of documentos) {
     try {
+      // El PDF pesa y tarda: se deja un respiro mas largo antes del primero y uno corto entre los dos.
+      await pausaHumana(
+        primero ? RITMO_DOC_MIN_MS : RITMO_PARTE_MIN_MS,
+        primero ? RITMO_DOC_MAX_MS : RITMO_PARTE_MAX_MS,
+        'antes de enviar ' + documento.nombre
+      );
+      primero = false;
+      await presencia(sock, jid, 'composing');
       const { readFile } = await import('node:fs/promises');
       const datos = await readFile(documento.ruta);
       await sock.sendMessage(jid, { document: datos, mimetype: 'application/pdf', fileName: documento.nombre });
     } catch (error) {
       console.error('[docs] No pude enviar', documento.ruta, error instanceof Error ? error.message : error);
+    } finally {
+      await presencia(sock, jid, 'paused');
     }
   }
 }
@@ -1081,4 +1129,4 @@ async function prepararArchivos(): Promise<void> {
       console.log('[archivos] ok', ruta, info.size);
     } catch { /* ignorar */ }
   }
-    }
+          }
