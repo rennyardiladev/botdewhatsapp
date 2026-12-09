@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { nodewhisper } from 'nodejs-whisper';
@@ -250,71 +250,259 @@ async function trySendVoice(sock: WASocket, jid: string, reply: string): Promise
   }
 }
 
-// --- Neurona de intencion: clasifica la pregunta y responde con la nota de voz de esa intencion ---
-const REGLAS_INTENCION: Array<{ id: string; claves: string[] }> = [
-  { id: 'mayoreo', claves: ['mayoreo', 'mayorista', 'al por mayor', 'por mayor'] },
-  { id: 'pedido_minimo', claves: ['pedido minimo', 'minimo de compra', 'cuanto es el minimo'] },
-  { id: 'precio_40', claves: ['de 40', '40 cm', '40 centimetros', 'cuarenta'] },
-  { id: 'precio_60', claves: ['de 60', '60 cm', '60 centimetros', 'sesenta'] },
-  { id: 'precio_100', claves: ['de 100', '100 cm', '100 centimetros', 'un metro', 'cien'] },
-  { id: 'sin_relleno', claves: ['sin relleno', 'relleno', 'vacio'] },
-  { id: 'cojines_corazon', claves: ['cojin de corazon', 'cojines de corazon', 'corazon', 'corazones'] },
-  { id: 'cervicales', claves: ['cervical', 'cervicales'] },
-  { id: 'latas', claves: ['lata', 'latas'] },
-  { id: 'llaveros', claves: ['llavero', 'llaveros'] },
-  { id: 'cuadrados', claves: ['cuadrado', 'cuadrados'] },
-  { id: 'gatos', claves: ['gato', 'gatos', 'milo', 'mimi'] },
-  { id: 'perros', claves: ['perro', 'perros', 'max', 'kira', 'orejon', 'orejones'] },
-  { id: 'osos', claves: ['oso', 'osos', 'sam', 'mia'] },
-  { id: 'conejos', claves: ['conejo', 'conejos', 'dodo', 'buny'] },
-  { id: 'dragones', claves: ['dragon', 'dragones', 'drako', 'drini'] },
-  { id: 'jirafas', claves: ['jirafa', 'jirafas', 'gino', 'jira'] },
-  { id: 'ovejas', claves: ['oveja', 'ovejas', 'kimi', 'nube'] },
-  { id: 'granja_monos', claves: ['vaca', 'toro', 'mono', 'monos', 'mura', 'roco', 'bubu', 'lala', 'granja'] },
-  { id: 'futbol', claves: ['futbol', 'barcelona', 'real madrid', 'equipo de futbol'] },
-  { id: 'modelos_peluches', claves: ['modelos', 'que modelos', 'cuales modelos', 'tipos de peluche', 'que peluches tienen'] },
-  { id: 'precios_general', claves: ['precio', 'precios', 'cuanto vale', 'cuanto cuesta', 'cuanto sale', 'vale', 'cuesta', 'tarifa'] },
-  { id: 'pago_bolivares', claves: ['bolivares', 'bolivar', 'bs'] },
-  { id: 'pago_dolares', claves: ['dolares', 'dolar', 'zelle', 'binance', 'efectivo'] },
-  { id: 'pagos', claves: ['pago', 'pagos', 'pagar', 'como pago', 'forma de pago', 'formas de pago'] },
-  { id: 'factura_iva', claves: ['factura', 'iva'] },
-  { id: 'envios', claves: ['envio', 'envios', 'envias', 'mrw', 'servientrega', 'interrapidisimo', 'domicilio', 'llega a', 'mandan a', 'costo del envio'] },
-  { id: 'ubicacion', claves: ['ubicacion', 'ubicados', 'donde quedan', 'donde estan', 'direccion', 'donde los hacen'] },
-  { id: 'pedido', claves: ['pedido', 'pedir', 'comprar', 'ordenar', 'como compro', 'quiero uno'] },
-  { id: 'personalizado', claves: ['personalizado', 'personalizados', 'con logo', 'con nombre', 'a la medida'] },
-  { id: 'material', claves: ['material', 'tela', 'fibra siliconada', 'de que estan hechos'] },
-  { id: 'lavado', claves: ['lavar', 'lavado', 'lavo', 'lavan', 'se lava', 'lavadora', 'limpiar'] },
-  { id: 'garantia', claves: ['garantia', 'defecto', 'reclamo', 'me lo cambian'] },
-  { id: 'fabrica', claves: ['fabrica', 'fabricantes', 'revendedor', 'revendedores', 'donde los fabrican'] },
-  { id: 'redes', claves: ['instagram', 'facebook', 'redes', 'pagina web', 'la pagina'] },
-  { id: 'catalogo_link', claves: ['catalogo', 'catalogos'] },
-  { id: 'gracias', claves: ['gracias', 'gracia'] },
-  { id: 'humano', claves: ['persona', 'asesor', 'humano', 'hablar con alguien', 'agente', 'atencion al cliente'] },
-  { id: 'saludo2', claves: ['hola', 'buenas', 'buenos dias', 'buenas tardes', 'buenas noches', 'saludos', 'hey', 'que tal'] }
-];
+// --- Neurona de intencion: entiende parafrasis, no palabras exactas. ---
+// 1) normaliza (acentos, mayusculas, emojis, signos), 2) arregla tipeos frecuentes
+// y tipeos por distancia de edicion, 3) puntua cada intencion con sinonimos y frases.
 
-/** Devuelve el id de la intencion que corresponde a la pregunta, o null si no cae en ninguna. */
-export function clasificarIntencion(entrada: string): string | null {
-  for (const regla of REGLAS_INTENCION) {
-    for (const clave of regla.claves) {
-      const c = normalizeText(clave);
-      if (!c) continue;
-      const escapada = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (new RegExp('(^|[^a-z0-9])' + escapada + '([^a-z0-9]|$)').test(entrada)) return regla.id;
+const ARREGLOS: Record<string, string> = {
+  q: 'que', k: 'que', xq: 'porque', pq: 'porque', xfa: 'por favor', porfa: 'por favor',
+  tmb: 'tambien', tb: 'tambien', info: 'informacion', dls: 'dolares', usd: 'dolares',
+  cm: 'centimetros', cms: 'centimetros', mts: 'metros', mt: 'metros',
+  bs: 'bolivares', vef: 'bolivares', lukas: 'plata',
+  ola: 'hola', holla: 'hola', holaa: 'hola', holaaa: 'hola', hoola: 'hola', holis: 'hola',
+  bnas: 'buenas', bnos: 'buenos', bdias: 'buenos dias',
+  presio: 'precio', presios: 'precios', precioo: 'precio',
+  kuanto: 'cuanto', cuannto: 'cuanto', cunto: 'cuanto',
+  komo: 'como', kmo: 'como', cmo: 'como',
+  peluch: 'peluche', pelush: 'peluche', peluxe: 'peluche', peluches: 'peluche', peluchito: 'peluche',
+  cojines: 'cojin', cojins: 'cojin',
+  intereza: 'interesa', interezaria: 'interesaria',
+  cuestan: 'cuesta', valen: 'vale', salen: 'sale',
+  ay: 'hay', ai: 'hay', hai: 'hay', aver: 'a ver',
+  weno: 'bueno', bn: 'bien', sta: 'esta', stoy: 'estoy', tngo: 'tengo', tinen: 'tienen'
+};
+
+const VACIAS_NEURONA = new Set<string>(['de', 'del', 'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'y', 'o', 'a', 'al', 'en', 'con', 'por', 'para', 'que', 'mi', 'tu', 'su', 'me', 'te', 'se', 'lo', 'es', 'son', 'ser', 'mas', 'muy', 'les', 'nos', 'le', 'si', 'ya', 'como', 'cuando', 'donde']);
+
+const INTOCABLES = new Set<string>(['cuando', 'donde', 'como', 'cuanto', 'quien', 'porque', 'hola', 'gracias', 'adios', 'todo', 'toda', 'todos', 'todas', 'roto', 'rota', 'nada', 'algo', 'otra', 'otro', 'tiene', 'tienen', 'quiero', 'queria', 'puedo', 'podria', 'sabes', 'saber', 'decir', 'dime', 'pero', 'este', 'esta', 'esto', 'estos', 'estas', 'mucho', 'muchas', 'poco', 'bien', 'solo', 'sola', 'sobre', 'entre', 'desde', 'hasta']);
+
+const VOCABULARIO: string[] = [];
+
+function normalizar(texto: string): string {
+  let t = String(texto == null ? '' : texto)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!t) return '';
+  return t.split(' ').map(p => (ARREGLOS[p] || p)).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function distancia(a: string, b: string): number {
+  const m = a.length; const n = b.length;
+  let previa = new Array(n + 1); let actual = new Array(n + 1);
+  for (let j = 0; j <= n; j += 1) previa[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    actual[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const costo = a[i - 1] === b[j - 1] ? 0 : 1;
+      actual[j] = Math.min(previa[j] + 1, actual[j - 1] + 1, previa[j - 1] + costo);
     }
+    const tmp = previa; previa = actual; actual = tmp;
+  }
+  return previa[n];
+}
+
+function parecida(palabra: string): string | null {
+  if (palabra.length < 5 || INTOCABLES.has(palabra)) return null;
+  if (VOCABULARIO.indexOf(palabra) >= 0) return palabra;
+  const tope = palabra.length >= 8 ? 2 : 1;
+  for (const v of VOCABULARIO) {
+    if (v === palabra) return v;
+    if (v[0] !== palabra[0] || Math.abs(v.length - palabra.length) > tope) continue;
+    if (distancia(palabra, v) <= tope) return v;
   }
   return null;
 }
+
+function corregirTipeos(texto: string): string {
+  return texto.split(' ').map(p => parecida(p) || p).join(' ');
+}
+
+function trozosClave(clave: string): string[] {
+  return clave.split(' ').filter(p => p && !VACIAS_NEURONA.has(p));
+}
+
+function palabraPresente(palabra: string, conjunto: Set<string>): boolean {
+  if (conjunto.has(palabra)) return true;
+  const p = parecida(palabra);
+  return Boolean(p && conjunto.has(p));
+}
+
+// 1 = la frase aparece tal cual (palabra completa). 0.7 = estan todas sus palabras
+// con contenido, en cualquier orden. 0 = no aparece.
+function coincideClave(texto: string, conjunto: Set<string>, clave: string): number {
+  if (!clave) return 0;
+  const re = new RegExp('(^|[^a-z0-9])' + clave.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)');
+  if (re.test(texto)) return 1;
+  const trozos = trozosClave(clave);
+  if (trozos.length < 2) return 0;
+  for (const tr of trozos) if (!palabraPresente(tr, conjunto)) return 0;
+  return 0.7;
+}
+
+const REGLAS: Array<{ id: string; peso: number; fuerte: string[]; normal: string[] }> = [
+  { id: 'mayoreo', peso: 1.8, fuerte: ['al por mayor', 'por mayor', 'al mayor', 'mayoreo', 'mayorista', 'mayoristas', 'por docena', 'docena', 'docenas', 'por bulto', 'precio de mayoreo', 'precio al mayor'], normal: ['muchas unidades', 'cantidad grande', 'para revender', 'revender', 'comprar varios', 'unidades'] },
+  { id: 'pedido_minimo', peso: 1.5, fuerte: ['pedido minimo', 'minimo de compra', 'compra minima', 'cuanto es el minimo', 'minimo', 'el minimo', 'puedo pedir uno solo', 'puedo llevar uno solo', 'hay un minimo'], normal: ['uno solo', 'solo uno'] },
+  { id: 'sin_relleno', peso: 1.3, fuerte: ['sin relleno', 'sin rellenar', 'desarmado', 'desarmados', 'vacio', 'vacios', 'para llenarlo'], normal: ['relleno', 'pesa menos', 'mas economico'] },
+  { id: 'cojines_corazon', peso: 1.6, fuerte: ['cojin de corazon', 'cojines de corazon', 'cojin corazon', 'corazon', 'corazones'], normal: ['cojin', 'cojines'] },
+  { id: 'cervicales', peso: 2.0, fuerte: ['cervical', 'cervicales', 'cervicale'], normal: ['cuello', 'dolor de cuello'] },
+  { id: 'latas', peso: 2.0, fuerte: ['lata', 'latas', 'latica', 'laticas'], normal: [] },
+  { id: 'llaveros', peso: 2.0, fuerte: ['llavero', 'llaveros', 'llaverito', 'llaveritos'], normal: [] },
+  { id: 'cuadrados', peso: 2.0, fuerte: ['cuadrado', 'cuadrados', 'cuadradito'], normal: [] },
+  { id: 'gatos', peso: 2.0, fuerte: ['gato', 'gatos', 'gatito', 'gatita', 'milo', 'mimi'], normal: [] },
+  { id: 'perros', peso: 2.0, fuerte: ['perro', 'perros', 'perrito', 'perrita', 'max', 'kira', 'orejon', 'orejones'], normal: [] },
+  { id: 'osos', peso: 2.0, fuerte: ['oso', 'osos', 'osito', 'osita', 'sam', 'mia'], normal: [] },
+  { id: 'conejos', peso: 2.0, fuerte: ['conejo', 'conejos', 'coneja', 'conejito', 'conejita', 'dodo', 'buny'], normal: [] },
+  { id: 'dragones', peso: 2.0, fuerte: ['dragon', 'dragones', 'dragoncito', 'drako', 'drini'], normal: [] },
+  { id: 'jirafas', peso: 2.0, fuerte: ['jirafa', 'jirafas', 'jirafita', 'gino', 'jira'], normal: [] },
+  { id: 'ovejas', peso: 2.0, fuerte: ['oveja', 'ovejas', 'ovejita', 'kimi', 'nube'], normal: [] },
+  { id: 'granja_monos', peso: 2.0, fuerte: ['vaca', 'vaquita', 'toro', 'torito', 'mono', 'monos', 'monito', 'monita', 'mura', 'roco', 'bubu', 'lala', 'granja'], normal: [] },
+  { id: 'futbol', peso: 1.8, fuerte: ['futbol', 'barcelona', 'real madrid', 'equipo de futbol', 'equipos de futbol', 'seleccion', 'millonarios', 'junior'], normal: ['equipo', 'equipos'] },
+  { id: 'modelos_peluches', peso: 1.6, fuerte: ['que modelos', 'cuales modelos', 'tipos de peluche', 'tipo de peluche', 'que peluches tienen', 'cuantos modelos', 'modelos tienen', 'modelos hay', 'lista de modelos', 'cuales son los modelos', 'que animales tienen'], normal: ['modelos', 'modelo', 'referencias', 'disenos', 'ver los modelos', 'donde veo los modelos'] },
+  { id: 'precios_general', peso: 1.0, fuerte: ['cuanto vale', 'cuanto cuesta', 'cuanto sale', 'cuanto esta', 'cuanto es', 'como sale', 'como salen', 'a como sale', 'a como salen', 'a como', 'precio', 'precios', 'valor', 'tarifa', 'cotizacion'], normal: ['vale', 'cuesta', 'sale', 'cuanto', 'barato', 'economico', 'caro', 'plata', 'dinero', 'cobran', 'cobras', 'cuesta'] },
+  { id: 'contra_entrega', peso: 2.2, fuerte: ['contra entrega', 'contraentrega', 'pago al recibir', 'pagar al recibir', 'pago cuando llegue', 'pago cuando lo reciba', 'pago al recibirlo', 'contra reembolso', 'pago al momento de recibir', 'pagar cuando llegue'], normal: [] },
+  { id: 'pago_bolivares', peso: 1.4, fuerte: ['bolivares', 'bolivar', 'tasa del dia', 'tasa', 'pago en bolivares'], normal: [] },
+  { id: 'pago_dolares', peso: 1.4, fuerte: ['dolares', 'dolar', 'zelle', 'binance', 'efectivo', 'paypal', 'en dolares', 'divisas'], normal: [] },
+  { id: 'pagos', peso: 1.1, fuerte: ['formas de pago', 'forma de pago', 'como pago', 'como se paga', 'como puedo pagar', 'medios de pago', 'pago', 'pagos', 'pagar', 'transferencia', 'nequi', 'bancolombia', 'tarjeta', 'abono', 'anticipo'], normal: ['pesos', 'consignacion'] },
+  { id: 'factura_iva', peso: 1.5, fuerte: ['factura', 'facturas', 'iva', 'factura electronica', 'rut', 'lleva iva', 'con iva', 'sin iva'], normal: [] },
+  { id: 'envios', peso: 1.2, fuerte: ['envio', 'envios', 'hacen envios', 'costo del envio', 'cuanto el envio', 'mrw', 'servientrega', 'interrapidisimo', 'transportadora', 'mensajeria', 'domicilio', 'mandan a', 'llega a', 'llegan a', 'envian a', 'me lo envian', 'me lo mandan'], normal: ['envias', 'envian', 'enviar'] },
+  { id: 'ubicacion', peso: 1.3, fuerte: ['ubicacion', 'ubicados', 'donde quedan', 'donde estan', 'donde es', 'direccion', 'donde los hacen', 'donde atienden', 'sucursal', 'local', 'tienda', 'tienen local'], normal: [] },
+  { id: 'pedido', peso: 1.1, fuerte: ['como compro', 'como hago el pedido', 'como hago para comprar', 'quiero comprar', 'quiero pedir', 'quiero uno', 'lo quiero', 'me lo llevo', 'hacer un pedido', 'hacer el pedido', 'pedido', 'pedir', 'comprar', 'ordenar', 'apartar'], normal: ['compra', 'orden', 'reservar'] },
+  { id: 'personalizado', peso: 1.4, fuerte: ['personalizado', 'personalizados', 'personalizar', 'con logo', 'con nombre', 'logo', 'bordado', 'nombre', 'a la medida', 'bordado', 'con mi marca', 'con mi diseno'], normal: ['mi empresa', 'empresarial', 'souvenir', 'souvenires'] },
+  { id: 'material', peso: 1.3, fuerte: ['material', 'materiales', 'de que estan hechos', 'de que son', 'fibra siliconada', 'tela', 'calidad', 'hipoalergenico'], normal: ['suave', 'suavecito'] },
+  { id: 'lavado', peso: 1.4, fuerte: ['lavar', 'lavado', 'lavo', 'lavan', 'lavarlo', 'lavarla', 'lavarlos', 'se lava', 'lavadora', 'limpiar', 'limpieza', 'mancha', 'manchas'], normal: ['sucio'] },
+  { id: 'garantia', peso: 1.4, fuerte: ['garantia', 'defecto', 'defectuoso', 'reclamo', 'devolucion', 'me lo cambian', 'lo cambio', 'llego roto', 'vino roto', 'mal estado'], normal: ['cambio', 'reponer'] },
+  { id: 'fabrica', peso: 1.3, fuerte: ['fabrica', 'fabricantes', 'fabricante', 'fabrican', 'revendedor', 'revendedores', 'revenden', 'donde los fabrican', 'producen', 'produccion'], normal: [] },
+  { id: 'redes', peso: 1.2, fuerte: ['instagram', 'facebook', 'tiktok', 'redes sociales', 'redes', 'pagina web', 'la pagina', 'pagina', 'whatsapp'], normal: [] },
+  { id: 'catalogo_link', peso: 1.3, fuerte: ['catalogo', 'catalogos', 'me lo puedes enviar', 'me lo envias', 'me lo mandas', 'mandamelo', 'me mandas el catalogo', 'me pasas el catalogo', 'enviame el catalogo', 'lista de precios', 'pdf'], normal: [] },
+  { id: 'descuento', peso: 1.5, fuerte: ['descuento', 'descuentos', 'rebaja', 'rebajas', 'promocion', 'promociones', 'oferta', 'ofertas', 'precio especial', 'me lo deja en', 'me hacen precio'], normal: ['mas barato'] },
+  { id: 'stock', peso: 1.4, fuerte: ['stock', 'disponible', 'disponibles', 'disponibilidad', 'hay existencia', 'existencias', 'esta agotado', 'agotado', 'quedan unidades', 'quedan disponibles'], normal: [] },
+  { id: 'demora', peso: 1.4, fuerte: ['cuanto se demora', 'cuanto demora', 'cuanto tarda', 'cuanto tiempo', 'tiempo de entrega', 'cuando llega', 'cuando me llega', 'cuando me llegaria', 'para cuando', 'demora', 'demoras', 'tarda', 'llega manana'], normal: ['rapido', 'tiempo', 'llegaria', 'llegar', 'llegan', 'entrega'] },
+  { id: 'foto', peso: 1.4, fuerte: ['foto', 'fotos', 'imagen', 'imagenes', 'mandame una foto', 'me lo muestras', 'muestrame', 'ver el peluche', 'video del peluche'], normal: ['muestra', 'ensename', 'verlo', 'mostrar'] },
+  { id: 'regalo', peso: 1.4, fuerte: ['es para un regalo', 'para un regalo', 'para regalar', 'regalo', 'regalito', 'cumpleanos', 'aniversario', 'dia de la madre', 'dia del padre', 'san valentin', 'navidad', 'para mi novia', 'para mi novio', 'regalarle', 'regalar', 'novia', 'novio', 'para mi esposa', 'para mi esposo', 'para mi hijo', 'para mi hija', 'sorpresa'], normal: ['detalle', 'obsequio'] },
+  { id: 'interes', peso: 1.2, fuerte: ['me interesa', 'me interesaria', 'estoy interesado', 'estoy interesada', 'me gustaria', 'me llamo la atencion', 'vi este peluche', 'vi un peluche', 'vi este modelo', 'vi su pagina', 'vi el anuncio', 'me gusta ese', 'quiero preguntar', 'quiero saber mas', 'quiero averiguar', 'quisiera saber', 'interesado', 'interesada'], normal: ['preguntar', 'averiguar', 'interesa'] },
+  { id: 'consulta_general', peso: 1.2, fuerte: ['tengo una pregunta', 'tengo una duda', 'una consulta', 'quiero consultar', 'necesito informacion', 'me puede ayudar', 'me pueden ayudar', 'me ayudan', 'me ayudas', 'me podria ayudar', 'mas informacion', 'necesito saber', 'queria preguntar', 'consultar', 'inquietud', 'tengo una inquietud'], normal: ['pregunta', 'consulta', 'duda', 'informacion', 'ayuda', 'asesoria'] },
+  { id: 'quien_eres', peso: 1.5, fuerte: ['eres un bot', 'es un bot', 'eres una maquina', 'es automatico', 'esto es automatico', 'con quien hablo', 'eres real', 'eres una persona', 'eres una persona real', 'hablo con una persona'], normal: ['bot', 'automatico'] },
+  { id: 'horario', peso: 1.3, fuerte: ['horario', 'a que hora atienden', 'estan abiertos', 'atienden hoy', 'abren', 'cierran', 'hora de atencion'], normal: ['domingo', 'sabado'] },
+  { id: 'retiro', peso: 1.4, fuerte: ['puedo recoger', 'pasar a recoger', 'ir a recoger', 'retirar', 'ir a la fabrica', 'visitar la fabrica', 'puedo ir', 'recoger en persona'], normal: ['recoger', 'retiro'] },
+  { id: 'gracias', peso: 0.8, fuerte: ['gracias', 'mil gracias', 'te agradezco', 'muy amable', 'agradecido', 'agradecida'], normal: [] },
+  { id: 'despedida', peso: 1.0, fuerte: ['adios', 'chao', 'chau', 'hasta luego', 'hasta pronto', 'nos vemos', 'me voy', 'bye', 'hasta manana'], normal: [] },
+  { id: 'humano', peso: 1.4, fuerte: ['hablar con una persona', 'hablar con alguien', 'con una persona', 'una persona real', 'alguien real', 'atencion al cliente', 'servicio al cliente', 'asesor', 'asesora', 'humano', 'agente', 'vendedor', 'vendedora', 'persona'], normal: ['alguien'] },
+  { id: 'saludo2', peso: 0.4, fuerte: ['hola', 'buenas', 'buenos dias', 'buenas tardes', 'buenas noches', 'saludos', 'hey', 'que tal', 'que mas', 'buen dia', 'epa'], normal: [] }
+];
+
+const TAMANOS: Array<{ id: string; claves: string[] }> = [
+  { id: 'precio_40', claves: ['40', 'cuarenta', 'pequeno', 'pequena', 'chiquito', 'chiquita'] },
+  { id: 'precio_60', claves: ['60', 'sesenta', 'mediano', 'mediana'] },
+  { id: 'precio_100', claves: ['100', 'cien', 'ciento', 'un metro', 'metro', 'grande'] }
+];
+const CONTEXTO_PRECIO: string[] = ['cuanto', 'vale', 'cuesta', 'sale', 'precio', 'precios', 'esta', 'cobran', 'cobras', 'valor', 'cotizacion', 'pagar', 'quedaria', 'costo', 'tarifa'];
+const PRODUCTOS: string[] = ['gato', 'gatos', 'perro', 'perros', 'oso', 'osos', 'conejo', 'conejos', 'dragon', 'dragones', 'jirafa', 'jirafas', 'oveja', 'ovejas', 'mono', 'monos', 'vaca', 'toro', 'cojin', 'cervical', 'lata', 'llavero', 'cuadrado'];
+
+function tieneAlguna(texto: string, lista: string[]): boolean {
+  for (const c of lista) {
+    const re = new RegExp('(^|[^a-z0-9])' + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)');
+    if (re.test(texto)) return true;
+  }
+  return false;
+}
+
+function puntuar(texto: string, conjunto: Set<string>): Array<{ id: string; crudo: number; final: number; detalle: string }> {
+  const filas: Array<{ id: string; crudo: number; final: number; detalle: string }> = [];
+  for (const regla of REGLAS) {
+    let crudo = 0; const detalle = [];
+    for (const clave of regla.fuerte) {
+      const c = normalizar(clave);
+      const m = coincideClave(texto, conjunto, c);
+      if (m > 0) { crudo += 3 * m + Math.min(trozosClave(c).length, 3) * 0.2; detalle.push('+' + c); }
+    }
+    for (const clave of regla.normal) {
+      const c = normalizar(clave);
+      const m = coincideClave(texto, conjunto, c);
+      if (m > 0) { crudo += 1 * m; detalle.push('~' + c); }
+    }
+    if (crudo > 0) filas.push({ id: regla.id, crudo: Number(crudo.toFixed(2)), final: Number((crudo * regla.peso).toFixed(2)), detalle: detalle.join(' ') });
+  }
+  filas.sort((a, b) => b.final - a.final);
+  return filas;
+}
+
+function clasificarIntencion(entrada: string): string | null {
+  const normal = normalizar(entrada);
+  if (!normal) return null;
+  const texto = corregirTipeos(normal);
+  const conjunto = new Set(texto.split(' '));
+  const filas = puntuar(texto, conjunto);
+  const mejor = filas.length > 0 ? filas[0] : null;
+
+  // Cantidad grande ("llevo 50 unidades", "20 piezas") es pregunta de mayoreo.
+  if (/\b\d{2,}\b/.test(texto) && /\b(unidades|piezas)\b/.test(texto)) return 'mayoreo';
+  // "10 peluches", "20 llaveros": cantidad grande es pregunta de mayoreo.
+  if (/\b(1[0-9]|[2-9][0-9]|\d{3,})\s+(unidades|piezas|peluches|llaveros|cojines|docenas)\b/.test(texto)) return 'mayoreo';
+
+  // Tamanos: "el de 40", "cuanto el de 60", "el grande", "el de un metro".
+  let tamano = null;
+  for (const t of TAMANOS) { if (tieneAlguna(texto, t.claves)) { tamano = t.id; break; } }
+  if (tamano) {
+    const conPrecio = tieneAlguna(texto, CONTEXTO_PRECIO);
+    const conProducto = tieneAlguna(texto, PRODUCTOS);
+    const flojo = !mejor || ['saludo2', 'gracias', 'interes', 'consulta_general', 'regalo', 'despedida', 'humano'].indexOf(mejor.id) >= 0;
+    if (!conProducto && (conPrecio || flojo || mejor.final < 4)) return tamano;
+  }
+
+  if (!mejor || mejor.crudo < 2) return null;
+  const flojas = ['saludo2', 'gracias', 'interes', 'consulta_general', 'regalo', 'despedida'];
+  if (flojas.indexOf(mejor.id) >= 0) {
+    const fuerte = filas.find(f => f.id !== mejor.id && f.crudo >= 3 && (f.id === 'precios_general' || PRODUCTOS.some(p => p === f.id) || ['precios_general', 'modelos_peluches', 'catalogo_link'].indexOf(f.id) >= 0));
+    if (fuerte) return fuerte.id;
+  }
+  return mejor.id;
+}
+
+// Ids nuevos que todavia no tienen audio propio: se usa el audio mas cercano.
+const ALTERNATIVA: Record<string, string> = {
+  interes: 'saludo2',
+  consulta_general: 'saludo2',
+  regalo: 'personalizado',
+  stock: 'humano',
+  demora: 'envios',
+  contra_entrega: 'pagos',
+  foto: 'catalogo_link',
+  descuento: 'mayoreo',
+  quien_eres: 'humano',
+  horario: 'humano',
+  retiro: 'ubicacion',
+  despedida: 'gracias'
+};
+
+for (const regla of REGLAS) {
+  for (const clave of regla.fuerte.concat(regla.normal)) {
+    for (const p of normalizar(clave).split(' ')) if (p.length >= 5 && VOCABULARIO.indexOf(p) < 0) VOCABULARIO.push(p);
+  }
+}
+const INTENCIONES = REGLAS.map(r => r.id).concat(TAMANOS.map(t => t.id)).filter((v, i, a) => a.indexOf(v) === i);
 
 function carpetaIntenciones(): string {
   return path.join(carpetaAssets(), 'intenciones');
 }
 
-/** Manda la nota de voz de una intencion. Devuelve false si no se pudo. */
+/** Archivos de voz por intencion (puede haber varias variantes de la misma). */
+const archivosIntencion = new Map<string, string[]>();
+
+/** Manda la nota de voz de una intencion, eligiendo al azar entre sus variantes. */
 async function enviarVozIntencion(sock: WASocket, jid: string, id: string): Promise<boolean> {
   if (!vocesHabilitadas()) return false;
+  const lista = archivosIntencion.get(id) || [];
+  if (lista.length === 0) {
+    const alternativa = ALTERNATIVA[id];
+    if (alternativa && alternativa !== id) return enviarVozIntencion(sock, jid, alternativa);
+    return false;
+  }
+  const ruta = lista[Math.floor(Math.random() * lista.length)];
   try {
-    const datos = await readFile(path.join(carpetaIntenciones(), id + '.ogg'));
+    const datos = await readFile(ruta);
     await sock.sendMessage(jid, { audio: datos, mimetype: 'audio/ogg; codecs=opus', ptt: true });
     return true;
   } catch (error) {
@@ -323,20 +511,52 @@ async function enviarVozIntencion(sock: WASocket, jid: string, id: string): Prom
   }
 }
 
-/** Baja las 39 intenciones (base64 partido en trozos) y las deja como .ogg en el disco del bot. */
+/** Agrupa los .ogg del disco por intencion: "saludo2.ogg" y "saludo2__3.ogg" son variantes de saludo2. */
+async function cargarArchivosIntencion(dir: string): Promise<number> {
+  archivosIntencion.clear();
+  let nombres: string[] = [];
+  try { nombres = await readdir(dir); } catch { return 0; }
+  for (const nombre of nombres) {
+    if (!nombre.endsWith('.ogg')) continue;
+    const base = nombre.slice(0, -4);
+    const corte = base.indexOf('__');
+    const id = corte >= 0 ? base.slice(0, corte) : base;
+    const lista = archivosIntencion.get(id) || [];
+    lista.push(path.join(dir, nombre));
+    archivosIntencion.set(id, lista);
+  }
+  return archivosIntencion.size;
+}
+
+/** Version publicada de las intenciones; si cambia, el bot vuelve a bajarlas. */
+async function versionIntenciones(): Promise<string> {
+  try {
+    const respuesta = await fetch(ASSETS_BASE + '/intenciones.version.txt');
+    if (!respuesta.ok) return 'v1';
+    const texto = (await respuesta.text()).trim();
+    return texto || 'v1';
+  } catch { return 'v1'; }
+}
+
+/** Baja las intenciones (base64 partido en trozos) y las deja como .ogg en el disco del bot. */
 async function prepararIntenciones(): Promise<void> {
   const dir = carpetaIntenciones();
+  const version = await versionIntenciones();
+  const marca = path.join(dir, 'version.txt');
   try {
-    const info = await stat(path.join(dir, 'listo.txt'));
-    if (info.size > 0) {
-      console.log('[archivos] intenciones ya en disco');
-      return;
+    const guardada = (await readFile(marca, 'utf8')).trim();
+    if (guardada && guardada === version) {
+      const cuantas = await cargarArchivosIntencion(dir);
+      if (cuantas > 0) {
+        console.log('[archivos] intenciones ya en disco', version, 'intenciones', cuantas);
+        return;
+      }
     }
   } catch { /* hay que bajarlas */ }
   let texto = '';
-  for (let i = 1; i <= 30; i += 1) {
+  for (let i = 1; i <= 400; i += 1) {
     try {
-      const respuesta = await fetch(ASSETS_BASE + '/intenciones.part' + i + '.txt');
+      const respuesta = await fetch(ASSETS_BASE + '/intenciones.part' + String(i).padStart(2, '0') + '.txt');
       if (!respuesta.ok) break;
       texto += (await respuesta.text()).replace(/\s+$/, '');
     } catch {
@@ -344,7 +564,8 @@ async function prepararIntenciones(): Promise<void> {
     }
   }
   if (!texto) {
-    console.log('[archivos] FALTA intenciones');
+    const cuantas = await cargarArchivosIntencion(dir);
+    console.log('[archivos] FALTA intenciones (en disco', cuantas, 'intenciones)');
     return;
   }
   let mapa: Record<string, string>;
@@ -356,16 +577,18 @@ async function prepararIntenciones(): Promise<void> {
   }
   await mkdir(dir, { recursive: true });
   let cuantas = 0;
-  for (const [id, b64] of Object.entries(mapa)) {
+  let bytes = 0;
+  for (const [clave, b64] of Object.entries(mapa)) {
     const datos = Buffer.from(b64, 'base64');
     if (datos.length === 0) continue;
-    const ruta = path.join(dir, id + '.ogg');
+    const ruta = path.join(dir, clave + '.ogg');
     await writeFile(ruta, datos);
-    console.log('[archivos] ok', ruta, datos.length);
+    bytes += datos.length;
     cuantas += 1;
   }
-  await writeFile(path.join(dir, 'listo.txt'), String(cuantas));
-  console.log('[archivos] intenciones listas', cuantas);
+  const intenciones = await cargarArchivosIntencion(dir);
+  await writeFile(marca, version);
+  console.log('[archivos] intenciones listas', intenciones, 'audios', cuantas, 'bytes', bytes, version);
 }
 
 export class FlowManager implements Plugin {
@@ -397,7 +620,7 @@ export class FlowManager implements Plugin {
       // dos temas distintos (precios y pagos) se contestan los dos en un mensaje.
       const entrada = normalizeText(text);
       // Primero la neurona de intencion: si la pregunta cae en una intencion, se responde con su nota de voz.
-      const intencion = clasificarIntencion(entrada);
+      const intencion = clasificarIntencion(text);
       if (intencion) {
         const jidVoz = msg.key.remoteJid!;
         try { await sock.sendPresenceUpdate('recording', jidVoz); } catch { /* ignorar */ }
@@ -652,4 +875,4 @@ async function prepararArchivos(): Promise<void> {
       console.log('[archivos] ok', ruta, info.size);
     } catch { /* ignorar */ }
   }
-}
+                  }
