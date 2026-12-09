@@ -8,6 +8,15 @@ export interface FlowRule {
   enabled?: boolean;
 }
 
+/** Reemplaza {nombre} por el nombre de perfil de WhatsApp; si no hay nombre, lo quita sin dejar huecos. */
+export function personalize(text: string, pushName?: string | null): string {
+  const name = (pushName ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (name) return text.replace(/\{nombre\}/gi, () => name);
+  return text
+    .replace(/(^|\n)[ \t]*\{nombre\}[ \t]*[,:]?[ \t]*/gi, '$1')
+    .replace(/[ \t]*,?[ \t]*\{nombre\}/gi, '');
+}
+
 export class FlowManager implements Plugin {
   name = 'FlowManager';
 
@@ -31,7 +40,7 @@ export class FlowManager implements Plugin {
         const trigger = rule.trigger.toLocaleLowerCase();
         const matched = rule.exact ? input === trigger : input.includes(trigger);
         if (!matched) continue;
-        await sock.sendMessage(msg.key.remoteJid!, { text: rule.response });
+        await sock.sendMessage(msg.key.remoteJid!, { text: personalize(rule.response, msg.pushName) });
         return true;
       }
       return false;
