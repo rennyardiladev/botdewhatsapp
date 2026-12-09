@@ -368,9 +368,9 @@ async function maybeSendDocuments(sock: WASocket, jid: string, triggers: string[
   ];
   for (const documento of documentos) {
     try {
-      const { MessageMedia } = await import('whatsapp-web.js');
-      const media = MessageMedia.fromFilePath(documento.ruta);
-      await sock.sendMessage(jid, { document: media, mimetype: 'application/pdf', fileName: documento.nombre });
+      const { readFile } = await import('node:fs/promises');
+      const datos = await readFile(documento.ruta);
+      await sock.sendMessage(jid, { document: datos, mimetype: 'application/pdf', fileName: documento.nombre });
     } catch (error) {
       console.error('[docs] No pude enviar', documento.ruta, error instanceof Error ? error.message : error);
     }
