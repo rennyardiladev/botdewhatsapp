@@ -250,6 +250,124 @@ async function trySendVoice(sock: WASocket, jid: string, reply: string): Promise
   }
 }
 
+// --- Neurona de intencion: clasifica la pregunta y responde con la nota de voz de esa intencion ---
+const REGLAS_INTENCION: Array<{ id: string; claves: string[] }> = [
+  { id: 'mayoreo', claves: ['mayoreo', 'mayorista', 'al por mayor', 'por mayor'] },
+  { id: 'pedido_minimo', claves: ['pedido minimo', 'minimo de compra', 'cuanto es el minimo'] },
+  { id: 'precio_40', claves: ['de 40', '40 cm', '40 centimetros', 'cuarenta'] },
+  { id: 'precio_60', claves: ['de 60', '60 cm', '60 centimetros', 'sesenta'] },
+  { id: 'precio_100', claves: ['de 100', '100 cm', '100 centimetros', 'un metro', 'cien'] },
+  { id: 'sin_relleno', claves: ['sin relleno', 'relleno', 'vacio'] },
+  { id: 'cojines_corazon', claves: ['cojin de corazon', 'cojines de corazon', 'corazon', 'corazones'] },
+  { id: 'cervicales', claves: ['cervical', 'cervicales'] },
+  { id: 'latas', claves: ['lata', 'latas'] },
+  { id: 'llaveros', claves: ['llavero', 'llaveros'] },
+  { id: 'cuadrados', claves: ['cuadrado', 'cuadrados'] },
+  { id: 'gatos', claves: ['gato', 'gatos', 'milo', 'mimi'] },
+  { id: 'perros', claves: ['perro', 'perros', 'max', 'kira', 'orejon', 'orejones'] },
+  { id: 'osos', claves: ['oso', 'osos', 'sam', 'mia'] },
+  { id: 'conejos', claves: ['conejo', 'conejos', 'dodo', 'buny'] },
+  { id: 'dragones', claves: ['dragon', 'dragones', 'drako', 'drini'] },
+  { id: 'jirafas', claves: ['jirafa', 'jirafas', 'gino', 'jira'] },
+  { id: 'ovejas', claves: ['oveja', 'ovejas', 'kimi', 'nube'] },
+  { id: 'granja_monos', claves: ['vaca', 'toro', 'mono', 'monos', 'mura', 'roco', 'bubu', 'lala', 'granja'] },
+  { id: 'futbol', claves: ['futbol', 'barcelona', 'real madrid', 'equipo de futbol'] },
+  { id: 'modelos_peluches', claves: ['modelos', 'que modelos', 'cuales modelos', 'tipos de peluche', 'que peluches tienen'] },
+  { id: 'precios_general', claves: ['precio', 'precios', 'cuanto vale', 'cuanto cuesta', 'cuanto sale', 'vale', 'cuesta', 'tarifa'] },
+  { id: 'pago_bolivares', claves: ['bolivares', 'bolivar', 'bs'] },
+  { id: 'pago_dolares', claves: ['dolares', 'dolar', 'zelle', 'binance', 'efectivo'] },
+  { id: 'pagos', claves: ['pago', 'pagos', 'pagar', 'como pago', 'forma de pago', 'formas de pago'] },
+  { id: 'factura_iva', claves: ['factura', 'iva'] },
+  { id: 'envios', claves: ['envio', 'envios', 'envias', 'mrw', 'servientrega', 'interrapidisimo', 'domicilio', 'llega a', 'mandan a', 'costo del envio'] },
+  { id: 'ubicacion', claves: ['ubicacion', 'ubicados', 'donde quedan', 'donde estan', 'direccion', 'donde los hacen'] },
+  { id: 'pedido', claves: ['pedido', 'pedir', 'comprar', 'ordenar', 'como compro', 'quiero uno'] },
+  { id: 'personalizado', claves: ['personalizado', 'personalizados', 'con logo', 'con nombre', 'a la medida'] },
+  { id: 'material', claves: ['material', 'tela', 'fibra siliconada', 'de que estan hechos'] },
+  { id: 'lavado', claves: ['lavar', 'lavado', 'lavo', 'lavan', 'se lava', 'lavadora', 'limpiar'] },
+  { id: 'garantia', claves: ['garantia', 'defecto', 'reclamo', 'me lo cambian'] },
+  { id: 'fabrica', claves: ['fabrica', 'fabricantes', 'revendedor', 'revendedores', 'donde los fabrican'] },
+  { id: 'redes', claves: ['instagram', 'facebook', 'redes', 'pagina web', 'la pagina'] },
+  { id: 'catalogo_link', claves: ['catalogo', 'catalogos'] },
+  { id: 'gracias', claves: ['gracias', 'gracia'] },
+  { id: 'humano', claves: ['persona', 'asesor', 'humano', 'hablar con alguien', 'agente', 'atencion al cliente'] },
+  { id: 'saludo2', claves: ['hola', 'buenas', 'buenos dias', 'buenas tardes', 'buenas noches', 'saludos', 'hey', 'que tal'] }
+];
+
+/** Devuelve el id de la intencion que corresponde a la pregunta, o null si no cae en ninguna. */
+export function clasificarIntencion(entrada: string): string | null {
+  for (const regla of REGLAS_INTENCION) {
+    for (const clave of regla.claves) {
+      const c = normalizeText(clave);
+      if (!c) continue;
+      const escapada = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp('(^|[^a-z0-9])' + escapada + '([^a-z0-9]|$)').test(entrada)) return regla.id;
+    }
+  }
+  return null;
+}
+
+function carpetaIntenciones(): string {
+  return path.join(carpetaAssets(), 'intenciones');
+}
+
+/** Manda la nota de voz de una intencion. Devuelve false si no se pudo. */
+async function enviarVozIntencion(sock: WASocket, jid: string, id: string): Promise<boolean> {
+  if (!vocesHabilitadas()) return false;
+  try {
+    const datos = await readFile(path.join(carpetaIntenciones(), id + '.ogg'));
+    await sock.sendMessage(jid, { audio: datos, mimetype: 'audio/ogg; codecs=opus', ptt: true });
+    return true;
+  } catch (error) {
+    console.error('[voz] No pude enviar la intencion', id, error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+/** Baja las 39 intenciones (base64 partido en trozos) y las deja como .ogg en el disco del bot. */
+async function prepararIntenciones(): Promise<void> {
+  const dir = carpetaIntenciones();
+  try {
+    const info = await stat(path.join(dir, 'listo.txt'));
+    if (info.size > 0) {
+      console.log('[archivos] intenciones ya en disco');
+      return;
+    }
+  } catch { /* hay que bajarlas */ }
+  let texto = '';
+  for (let i = 1; i <= 30; i += 1) {
+    try {
+      const respuesta = await fetch(ASSETS_BASE + '/intenciones.part' + i + '.txt');
+      if (!respuesta.ok) break;
+      texto += (await respuesta.text()).replace(/\s+$/, '');
+    } catch {
+      break;
+    }
+  }
+  if (!texto) {
+    console.log('[archivos] FALTA intenciones');
+    return;
+  }
+  let mapa: Record<string, string>;
+  try {
+    mapa = JSON.parse(texto) as Record<string, string>;
+  } catch (error) {
+    console.error('[archivos] intenciones invalidas', error instanceof Error ? error.message : error);
+    return;
+  }
+  await mkdir(dir, { recursive: true });
+  let cuantas = 0;
+  for (const [id, b64] of Object.entries(mapa)) {
+    const datos = Buffer.from(b64, 'base64');
+    if (datos.length === 0) continue;
+    const ruta = path.join(dir, id + '.ogg');
+    await writeFile(ruta, datos);
+    console.log('[archivos] ok', ruta, datos.length);
+    cuantas += 1;
+  }
+  await writeFile(path.join(dir, 'listo.txt'), String(cuantas));
+  console.log('[archivos] intenciones listas', cuantas);
+}
+
 export class FlowManager implements Plugin {
   name = 'FlowManager';
 
@@ -257,6 +375,7 @@ export class FlowManager implements Plugin {
 
   setup(bot: BotCore): void {
     void prepararArchivos();
+    void prepararIntenciones();
     bot.onMessage(async (sock, msg, helpers) => {
       let text = helpers.getText().trim();
       let viaVoice = false;
@@ -277,6 +396,24 @@ export class FlowManager implements Plugin {
       // Un saludo solo gana cuando no coincide ningun otro tema, y si coinciden
       // dos temas distintos (precios y pagos) se contestan los dos en un mensaje.
       const entrada = normalizeText(text);
+      // Primero la neurona de intencion: si la pregunta cae en una intencion, se responde con su nota de voz.
+      const intencion = clasificarIntencion(entrada);
+      if (intencion) {
+        const jidVoz = msg.key.remoteJid!;
+        try { await sock.sendPresenceUpdate('recording', jidVoz); } catch { /* ignorar */ }
+        if (humanizeEnabled()) await sleep(MIN_DELAY_MS);
+        const enviada = await enviarVozIntencion(sock, jidVoz, intencion);
+        try { await sock.sendPresenceUpdate('paused', jidVoz); } catch { /* ignorar */ }
+        if (enviada) {
+          if (intencion === 'catalogo_link') {
+            await sock.sendMessage(jidVoz, {
+              text: 'Catálogo completo con modelos, medidas y precios: https://fabricadepeluchesmundodisney.com/peluches'
+            });
+            await maybeSendDocuments(sock, jidVoz, ['catalogo']);
+          }
+          return true;
+        }
+      }
       const candidatos = this.getRules()
         .filter(rule => rule.enabled !== false)
         .map((rule, orden) => ({ rule, orden, puntaje: scoreRule(entrada, rule) }))
@@ -285,7 +422,7 @@ export class FlowManager implements Plugin {
         // Ningun flujo coincide: se responde igual, con un texto de cortesia (ya no hace falta el truco de letras sueltas).
         const fallback = envValue(
           'FALLBACK_RESPONSE',
-          'Gracias por escribir a Fábrica de Peluches Mundo Disney 🧸 Cuéntame qué producto te interesa y te paso precios y catálogo.'
+          'Perdona, esa no te la sé responder con exactitud y prefiero no darte un dato equivocado. ¿Quieres que te pase con una persona del equipo?'
         );
         await sock.sendMessage(msg.key.remoteJid!, { text: personalize(fallback, msg.pushName) });
         return true;
