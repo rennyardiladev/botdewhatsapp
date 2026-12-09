@@ -280,9 +280,20 @@ export class FlowManager implements Plugin {
         .filter(rule => rule.enabled !== false)
         .map((rule, orden) => ({ rule, orden, puntaje: scoreRule(entrada, rule) }))
         .filter(x => x.puntaje > 0);
-      if (candidatos.length === 0) return false;
+      if (candidatos.length === 0) {
+        // Ningun flujo coincide: se responde igual, con un texto de cortesia (ya no hace falta el truco de letras sueltas).
+        const fallback = envValue(
+          'FALLBACK_RESPONSE',
+          'Gracias por escribir a Fábrica de Peluches Mundo Disney 🧸 Cuéntame qué producto te interesa y te paso precios y catálogo.'
+        );
+        await sock.sendMessage(msg.key.remoteJid!, { text: personalize(fallback, msg.pushName) });
+        return true;
+      }
       const temas = candidatos.filter(x => !esSaludo(x.rule.trigger));
-      const elegidos = (temas.length > 0 ? temas : candidatos).sort((a, b) => a.orden - b.orden);
+      const base = temas.length > 0 ? temas : candidatos;
+      // Solo los temas que empatan arriba: evita mezclar precios con pagos por una palabra suelta.
+      const maximo = Math.max(...base.map(x => x.puntaje));
+      const elegidos = base.filter(x => x.puntaje >= maximo * 0.7).sort((a, b) => a.orden - b.orden);
       const jid = msg.key.remoteJid!;
       const vistos = new Set<string>();
       const partes: string[] = [];
@@ -335,21 +346,26 @@ function esSaludo(trigger: string): boolean {
   return SALUDOS.has(normalizeText(trigger));
 }
 
-// Puntaje: palabras del disparador presentes como palabra completa (10 cada una)
-// mas el largo del disparador si aparece completo. El disparador mas especifico gana.
+// Palabras vacias: no deciden por si solas si un flujo responde.
+const VACIAS = new Set(['de', 'del', 'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'y', 'o', 'a', 'e', 'i', 'en', 'con', 'por', 'para', 'que', 'mi', 'tu', 'su', 'al']);
+
+// Puntaje: cuenta solo si TODAS las palabras con contenido del disparador aparecen
+// como palabra completa, o si el disparador entero (3+ letras) aparece tal cual.
+// Asi "formas de pago" no responde a un mensaje que solo dice "de".
 function scoreRule(entrada: string, rule: FlowRule): number {
   const trigger = normalizeText(rule.trigger);
   if (!trigger) return 0;
   if (rule.exact) return entrada === trigger ? 1000 + trigger.length : 0;
-  const palabras = trigger.split(' ').filter(Boolean);
+  const palabras = trigger.split(' ').filter(p => p && !VACIAS.has(p));
+  const completo = trigger.length >= 3 && entrada.includes(trigger) ? trigger.length : 0;
+  if (palabras.length === 0) return completo > 0 ? 20 + completo : 0;
   let presentes = 0;
   for (const palabra of palabras) {
     const escapada = palabra.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp('(^|[^a-z0-9])' + escapada + '([^a-z0-9]|$)').test(entrada)) presentes += 1;
   }
-  const completo = entrada.includes(trigger) ? trigger.length : 0;
-  if (presentes === 0 && completo === 0) return 0;
-  return presentes * 10 + completo;
+  if (presentes === palabras.length) return 20 + presentes * 10 + completo;
+  return completo > 0 ? 10 + completo : 0;
 }
 
 // Envio de documentos con nombre y tipo. Apagado por defecto: solo funciona con
