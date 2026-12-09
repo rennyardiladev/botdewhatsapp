@@ -147,7 +147,7 @@ export async function transcribeAudioBuffer(buffer: Buffer, mimetype: string): P
   if (!groqKey()) {
     try {
       const local = await transcribeLocal(buffer);
-      console.log(`[voz] Audio transcrito en local (${local.length} caracteres)`);
+      console.log(`[voz] Audio transcrito en local (${local.length} caracteres): "${recorte(local, 140)}"`);
       return local;
     } catch (error) {
       console.error('[voz] Error transcribiendo en local', error instanceof Error ? error.message : error);
@@ -169,7 +169,7 @@ export async function transcribeAudioBuffer(buffer: Buffer, mimetype: string): P
     if (!res.ok) { console.error(`[voz] Transcripción falló: HTTP ${res.status}`); return ''; }
     const data = (await res.json()) as { text?: unknown };
     const out = typeof data.text === 'string' ? data.text.trim() : '';
-    console.log(`[voz] Audio transcrito (${out.length} caracteres)`);
+    console.log(`[voz] Audio transcrito (${out.length} caracteres): "${recorte(out, 140)}"`);
     return out;
   } catch (error) {
     console.error('[voz] Error transcribiendo el audio', error instanceof Error ? error.message : error);
@@ -665,6 +665,16 @@ function detectarModelo(texto: string): string | null {
   return null;
 }
 
+/** Primeros N caracteres de un texto, en una sola linea, para el log. */
+function recorte(texto: string, max: number): string {
+  const limpio = texto.replace(/\s+/g, ' ').trim();
+  return limpio.length > max ? limpio.slice(0, max) + '...' : limpio;
+}
+
+// Ultimo diagnostico del clasificador: que candidato quedo arriba y con cuanto puntaje.
+// Sirve para dejar en el log por que un mensaje se quedo sin respuesta.
+let ULTIMO_DIAGNOSTICO = { candidato: 'ninguno', crudo: 0, final: 0 };
+
 function clasificarIntencion(entrada: string): string | null {
   const normal = normalizar(entrada);
   if (!normal) return null;
@@ -672,6 +682,10 @@ function clasificarIntencion(entrada: string): string | null {
   const conjunto = new Set(texto.split(' '));
   const filas = puntuar(texto, conjunto);
   const mejor = filas.length > 0 ? filas[0] : null;
+
+  ULTIMO_DIAGNOSTICO = mejor
+    ? { candidato: mejor.id, crudo: mejor.crudo, final: mejor.final }
+    : { candidato: 'ninguno', crudo: 0, final: 0 };
 
   // Nombrar un modelo del catalogo se contesta con ese modelo, antes de catalogo/precios/producto.
   const modelo = detectarModelo(texto);
@@ -1015,6 +1029,12 @@ export class FlowManager implements Plugin {
       const entrada = normalizeText(text);
       // Primero la neurona de intencion: si la pregunta cae en una intencion, se responde con su nota de voz.
       const intencion = clasificarIntencion(text);
+      console.log('[texto]', recorte(text, 140), '| intencion', intencion ?? 'ninguna',
+        '| candidato', ULTIMO_DIAGNOSTICO.candidato, 'crudo', ULTIMO_DIAGNOSTICO.crudo, 'final', ULTIMO_DIAGNOSTICO.final);
+      if (!intencion) {
+        console.log('[sin_respuesta] ninguna intencion paso el piso 2 | candidato', ULTIMO_DIAGNOSTICO.candidato,
+          'crudo', ULTIMO_DIAGNOSTICO.crudo, 'final', ULTIMO_DIAGNOSTICO.final, '| texto', recorte(text, 140));
+      }
       if (intencion) {
         const jidVoz = msg.key.remoteJid!;
         await presencia(sock, jidVoz, 'recording');
@@ -1045,6 +1065,7 @@ export class FlowManager implements Plugin {
         .map((rule, orden) => ({ rule, orden, puntaje: scoreRule(entrada, rule) }))
         .filter(x => x.puntaje > 0);
       if (candidatos.length === 0) {
+        console.log('[sin_respuesta] ningun flujo coincidio | texto', recorte(text, 140));
         // Ningun flujo coincide: se responde igual, con un texto de cortesia (ya no hace falta el truco de letras sueltas).
         const fallback = envValue(
           'FALLBACK_RESPONSE',
@@ -1311,4 +1332,4 @@ async function prepararArchivos(): Promise<void> {
       console.log('[archivos] ok', ruta, info.size);
     } catch { /* ignorar */ }
   }
-}
+                               }
