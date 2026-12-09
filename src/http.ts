@@ -15,7 +15,7 @@ import { TenantQueue } from './core/TenantQueue.js';
 import { existsSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import nodewhisper from 'nodejs-whisper';
+import { nodewhisper } from 'nodejs-whisper';
 
 // Estado real del motor de voz local. No se inventa: se mide.
 let ultimoErrorMotor: string | null = null;
@@ -80,7 +80,12 @@ export async function calientaWhisper(): Promise<void> {
       autoDownloadModelName: modelo,
       removeWavFileAfterTranscription: true,
       withCuda: false,
-      whisperOptions: { outputInText: true, language: 'es' }
+      whisperOptions: {
+        language: 'es',
+        translateToEnglish: false,
+        wordTimestamps: false,
+        splitOnWord: false
+      }
     });
     ultimoErrorMotor = null;
   } catch (error) {
