@@ -453,6 +453,19 @@ async function descargarSiFalta(ruta: string, url: string): Promise<boolean> {
     const info = await stat(ruta);
     if (info.size > 0) return true;
   } catch { /* no esta: se descarga */ }
+  // El repo de archivos guarda todo en base64 (.b64); si no existe, se intenta el binario.
+  try {
+    const respuesta = await fetch(url + '.b64');
+    if (respuesta.ok) {
+      const texto = (await respuesta.text()).trim();
+      const datos = Buffer.from(texto, 'base64');
+      if (datos.length > 0) {
+        await mkdir(path.dirname(ruta), { recursive: true });
+        await writeFile(ruta, datos);
+        return true;
+      }
+    }
+  } catch { /* sin .b64: se intenta el binario */ }
   try {
     const respuesta = await fetch(url);
     if (!respuesta.ok) throw new Error('HTTP ' + respuesta.status);
