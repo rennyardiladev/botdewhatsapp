@@ -1,4 +1,8 @@
 import { spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { nodewhisper } from 'nodejs-whisper';
 import pino from 'pino';
 import { downloadMediaMessage, type WAMessage, type WASocket } from '@whiskeysockets/baileys';
 import { edgeTts } from './EdgeTts.js';
@@ -59,7 +63,7 @@ const envFlag = (name: string, fallback: boolean): boolean => {
 };
 const envValue = (name: string, fallback = ''): string => (process.env[name] ?? '').trim() || fallback;
 const groqKey = (): string => envValue('GROQ_API_KEY');
-const transcribeEnabled = (): boolean => !!groqKey() && envFlag('TRANSCRIBE_AUDIO', true);
+const transcribeEnabled = (): boolean => envFlag('TRANSCRIBE_AUDIO', true); // local siempre disponible; GROQ es opcional
 const voiceRepliesEnabled = (): boolean => envFlag('VOICE_REPLIES', false);
 
 const silentLogger = pino({ level: 'silent' });
@@ -81,8 +85,46 @@ async function transcribeIncoming(sock: WASocket, msg: WAMessage): Promise<strin
   }
 }
 
-/** Transcribe un audio con Groq (whisper, capa gratuita). Devuelve '' si falla (nunca lanza). */
+/** Transcribe con whisper.cpp local (sin cuenta ni clave). Devuelve '' si falla. */
+async function transcribeLocal(buffer: Buffer): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'voz-'));
+  const file = path.join(dir, 'audio.ogg');
+  const modelo = envValue('WHISPER_MODEL', 'tiny');
+  try {
+    await writeFile(file, buffer);
+    const salida = await nodewhisper(file, {
+      modelName: modelo,
+      autoDownloadModelName: modelo,
+      removeWavFileAfterTranscription: true,
+      withCuda: false,
+      whisperOptions: {
+        language: envValue('STT_LANGUAGE', 'es'),
+        translateToEnglish: false,
+        wordTimestamps: false,
+        splitOnWord: false
+      }
+    });
+    return String(salida)
+      .replace(/\[\d\d:\d\d:\d\d\.\d+ --> \d\d:\d\d:\d\d\.\d+\]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Transcribe un audio: whisper local por defecto, Groq si hay clave. Devuelve '' si falla. */
 export async function transcribeAudioBuffer(buffer: Buffer, mimetype: string): Promise<string> {
+  if (!groqKey()) {
+    try {
+      const local = await transcribeLocal(buffer);
+      console.log(`[voz] Audio transcrito en local (${local.length} caracteres)`);
+      return local;
+    } catch (error) {
+      console.error('[voz] Error transcribiendo en local', error instanceof Error ? error.message : error);
+      return '';
+    }
+  }
   try {
     const form = new FormData();
     form.append('model', envValue('STT_MODEL', 'whisper-large-v3-turbo'));
