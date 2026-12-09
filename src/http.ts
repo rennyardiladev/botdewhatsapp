@@ -12,6 +12,86 @@ import type { TenantManager } from './core/TenantManager.js';
 import type { Database } from './database/Database.js';
 import { TenantQueue } from './core/TenantQueue.js';
 
+import { existsSync } from 'node:fs';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import nodewhisper from 'nodejs-whisper';
+
+// Estado real del motor de voz local. No se inventa: se mide.
+let ultimoErrorMotor: string | null = null;
+
+/** Ruta del binario que compila nodejs-whisper la primera vez que transcribe. */
+export function rutaWhisperCli(): string {
+  return path.join(
+    process.cwd(),
+    'node_modules',
+    'nodejs-whisper',
+    'cpp',
+    'whisper.cpp',
+    'build',
+    'bin',
+    'whisper-cli'
+  );
+}
+
+export function existeWhisperCli(): boolean {
+  try {
+    return existsSync(rutaWhisperCli());
+  } catch {
+    return false;
+  }
+}
+
+/** WAV de silencio: sirve para forzar la compilacion sin depender de un audio real. */
+function wavSilencio(segundos = 1): Buffer {
+  const sr = 16000;
+  const muestras = sr * segundos;
+  const buf = Buffer.alloc(44 + muestras * 2);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + muestras * 2, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sr, 24);
+  buf.writeUInt32LE(sr * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(muestras * 2, 40);
+  return buf;
+}
+
+/**
+ * Compila whisper.cpp al arrancar, en segundo plano, para que el primer audio
+ * de un cliente no tenga que esperar la compilacion. Nunca lanza: si falla,
+ * el bot sigue contestando en texto.
+ */
+export async function calientaWhisper(): Promise<void> {
+  if (existeWhisperCli()) return;
+  try {
+    const modelo = process.env.WHISPER_MODEL ?? 'tiny';
+    const dir = await mkdtemp(path.join(tmpdir(), 'voz-cal-'));
+    const file = path.join(dir, 'silencio.wav');
+    await writeFile(file, wavSilencio(1));
+    await nodewhisper(file, {
+      modelName: modelo,
+      autoDownloadModelName: modelo,
+      removeWavFileAfterTranscription: true,
+      withCuda: false,
+      whisperOptions: { outputInText: true, language: 'es' }
+    });
+    ultimoErrorMotor = null;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    // El silencio no produce texto: eso no es un fallo del motor.
+    ultimoErrorMotor = /produced no output/i.test(msg) ? null : msg;
+  }
+}
+
+void calientaWhisper();
+
 export function createHttpApp(options: {
   tenantManager: TenantManager;
   db: Database;
@@ -59,7 +139,9 @@ export function createHttpApp(options: {
         transcripcion: flag('TRANSCRIBE_AUDIO', true),
         motorTranscripcion: (process.env.GROQ_API_KEY ?? '').trim() ? 'groq' : 'whisper-local',
         vozClonada: !!((process.env.CLONE_TTS_URL ?? '').trim()),
-        ffmpeg: hasFfmpeg()
+        ffmpeg: hasFfmpeg(),
+        motorListo: existeWhisperCli(),
+        ultimoErrorMotor
       }
     });
   });
