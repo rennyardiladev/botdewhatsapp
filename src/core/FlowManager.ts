@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { nodewhisper } from 'nodejs-whisper';
@@ -256,6 +256,7 @@ export class FlowManager implements Plugin {
   constructor(private readonly getRules: () => FlowRule[]) {}
 
   setup(bot: BotCore): void {
+    void prepararArchivos();
     bot.onMessage(async (sock, msg, helpers) => {
       let text = helpers.getText().trim();
       let viaVoice = false;
@@ -304,7 +305,13 @@ export class FlowManager implements Plugin {
         partes.push(respuesta);
       }
       const reply = partes.join('\n\n');
-        if (viaVoice && voiceRepliesEnabled() && await trySendVoice(sock, jid, reply)) return true;
+        // Voz sintetica apagada por defecto: la voz del bot son las notas pregrabadas (VOZ_SINTETICA=on la revive).
+        if (viaVoice && envFlag('VOZ_SINTETICA', false) && await trySendVoice(sock, jid, reply)) return true;
+        // Momentos de voz pregrabada: saludo, catalogo, humano; el resto lleva "espera" antes y "cierre" despues.
+        const disparos = elegidos.map(x => String(x.rule.trigger).trim().toLowerCase());
+        const soloSaludo = temas.length === 0;
+        const esCatalogo = disparos.some(t => ['catalogo', 'catálogo', 'catalogos', 'catálogos'].includes(t));
+        const esHumano = disparos.some(t => ['con una persona', 'hablar con alguien', 'asesor', 'humano'].includes(t));
         const human = humanizeEnabled();
         if (human) {
           // Reacción ocasional al mensaje recibido. Si algo falla, se ignora y se responde igual.
@@ -315,16 +322,26 @@ export class FlowManager implements Plugin {
               await sock.sendMessage(jid, { react: { text: emoji, key: msg.key } });
             }
           } catch { /* la reacción nunca debe impedir la respuesta */ }
-          // Indicador "escribiendo..." y espera proporcional al largo del texto.
-          try { await sock.sendPresenceUpdate('composing', jid); } catch { /* ignorar */ }
-          await sleep(typingDelayMs(reply.length));
+        }
+        // Se ve "grabando audio" mientras se prepara la respuesta.
+        try { await sock.sendPresenceUpdate('recording', jid); } catch { /* ignorar */ }
+        if (human) await sleep(typingDelayMs(reply.length));
+        if (soloSaludo) {
+          await enviarVoz(sock, jid, VOZ_SALUDO);
+        } else if (esHumano) {
+          await enviarVoz(sock, jid, VOZ_HUMANO);
+        } else if (esCatalogo) {
+          await enviarVoz(sock, jid, VOZ_CATALOGO);
+        } else {
+          await enviarVoz(sock, jid, VOZ_ESPERA);
         }
         try {
           await sock.sendMessage(jid, { text: reply });
         } finally {
-          if (human) { try { await sock.sendPresenceUpdate('paused', jid); } catch { /* ignorar */ } }
+          try { await sock.sendPresenceUpdate('paused', jid); } catch { /* ignorar */ }
         }
-      await maybeSendDocuments(sock, jid, elegidos.map(x => x.rule.trigger));
+        await maybeSendDocuments(sock, jid, elegidos.map(x => x.rule.trigger));
+        if (!soloSaludo && !esHumano) await enviarVoz(sock, jid, VOZ_CIERRE);
       return true;
     });
   }
@@ -379,8 +396,8 @@ async function maybeSendDocuments(sock: WASocket, jid: string, triggers: string[
   if (!documentosHabilitados()) return;
   if (!triggers.some(t => ['catalogo', 'catálogo'].includes(t.toLowerCase()))) return;
   const documentos = [
-    { ruta: process.env.CATALOGO_PELUCHES_PATH ?? '/data/catalogos/catalogo-peluches.pdf', nombre: 'Catalogo-Peluches-2026.pdf' },
-    { ruta: process.env.CATALOGO_COJINES_PATH ?? '/data/catalogos/catalogo-cojines.pdf', nombre: 'Catalogo-Cojines-2026.pdf' }
+    { ruta: process.env.CATALOGO_PELUCHES_PATH ?? path.join(carpetaAssets(), 'catalogos', 'catalogo-peluches.pdf'), nombre: 'Catalogo-Peluches-2026.pdf' },
+    { ruta: process.env.CATALOGO_COJINES_PATH ?? path.join(carpetaAssets(), 'catalogos', 'catalogo-cojines.pdf'), nombre: 'Catalogo-Cojines-2026.pdf' }
   ];
   for (const documento of documentos) {
     try {
@@ -390,5 +407,82 @@ async function maybeSendDocuments(sock: WASocket, jid: string, triggers: string[
     } catch (error) {
       console.error('[docs] No pude enviar', documento.ruta, error instanceof Error ? error.message : error);
     }
+  }
+}
+
+// --- Notas de voz pregrabadas con la voz del dueno (assets/voces) ---
+// Se mandan como nota de voz en los momentos fijos; el contenido variable va en texto.
+// Se apagan con VOCES_PREGRAADAS=off.
+const VOZ_SALUDO = 'saludo';
+const VOZ_ESPERA = 'espera';
+const VOZ_CATALOGO = 'catalogo';
+const VOZ_CIERRE = 'cierre';
+const VOZ_HUMANO = 'humano';
+
+function vocesHabilitadas(): boolean {
+  return envFlag('VOCES_PREGRAADAS', true);
+}
+
+function carpetaAssets(): string {
+  return process.env.ASSETS_DIR ?? path.join(process.env.DATA_DIR ?? './data', 'assets');
+}
+
+function rutaVoz(nombre: string): string {
+  return path.join(process.env.VOCES_DIR ?? path.join(carpetaAssets(), 'voces'), nombre + '.ogg');
+}
+
+async function enviarVoz(sock: WASocket, jid: string, nombre: string): Promise<boolean> {
+  if (!vocesHabilitadas()) return false;
+  try {
+    const datos = await readFile(rutaVoz(nombre));
+    await sock.sendMessage(jid, { audio: datos, mimetype: 'audio/ogg; codecs=opus', ptt: true });
+    return true;
+  } catch (error) {
+    console.error('[voz] No pude enviar la nota pregrabada', nombre, error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+// Los catalogos y las voces viven en un repositorio aparte (repo de archivos del negocio).
+// Al arrancar se descargan una vez al disco del bot y de ahi se mandan, asi el envio no
+// depende de que la descarga funcione en el momento en que el cliente escribe.
+const ASSETS_BASE = (process.env.ASSETS_BASE_URL ?? 'https://raw.githubusercontent.com/rennyardiladev/fabrica-peluches-assets/main').replace(/\/+$/, '');
+
+async function descargarSiFalta(ruta: string, url: string): Promise<boolean> {
+  try {
+    const info = await stat(ruta);
+    if (info.size > 0) return true;
+  } catch { /* no esta: se descarga */ }
+  try {
+    const respuesta = await fetch(url);
+    if (!respuesta.ok) throw new Error('HTTP ' + respuesta.status);
+    const datos = Buffer.from(await respuesta.arrayBuffer());
+    await mkdir(path.dirname(ruta), { recursive: true });
+    await writeFile(ruta, datos);
+    return true;
+  } catch (error) {
+    console.error('[archivos] No pude descargar', url, error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+/** Descarga catalogos y notas de voz si faltan y deja el resultado en el log. */
+async function prepararArchivos(): Promise<void> {
+  const tareas: Array<[string, string]> = [
+    [process.env.CATALOGO_PELUCHES_PATH ?? path.join(carpetaAssets(), 'catalogos', 'catalogo-peluches.pdf'), ASSETS_BASE + '/catalogo-peluches.pdf'],
+    [process.env.CATALOGO_COJINES_PATH ?? path.join(carpetaAssets(), 'catalogos', 'catalogo-cojines.pdf'), ASSETS_BASE + '/catalogo-cojines.pdf'],
+    [rutaVoz(VOZ_SALUDO), ASSETS_BASE + '/saludo.ogg'],
+    [rutaVoz(VOZ_ESPERA), ASSETS_BASE + '/espera.ogg'],
+    [rutaVoz(VOZ_CATALOGO), ASSETS_BASE + '/catalogo.ogg'],
+    [rutaVoz(VOZ_CIERRE), ASSETS_BASE + '/cierre.ogg'],
+    [rutaVoz(VOZ_HUMANO), ASSETS_BASE + '/humano.ogg']
+  ];
+  for (const [ruta, url] of tareas) {
+    const bien = await descargarSiFalta(ruta, url);
+    if (!bien) { console.log('[archivos] FALTA', ruta); continue; }
+    try {
+      const info = await stat(ruta);
+      console.log('[archivos] ok', ruta, info.size);
+    } catch { /* ignorar */ }
   }
 }
