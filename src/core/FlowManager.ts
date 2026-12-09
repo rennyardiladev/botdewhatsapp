@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
 import { nodewhisper } from 'nodejs-whisper';
 import pino from 'pino';
@@ -461,7 +462,8 @@ function clasificarIntencion(entrada: string): string | null {
   return mejor.id;
 }
 
-// Ids nuevos que todavia no tienen audio propio: se usa el audio mas cercano.
+// Red de seguridad: si una intencion no tiene ninguna variante en el disco, se usa el audio
+// de la mas cercana. Con las 560 variantes publicadas esto ya no deberia usarse nunca.
 const ALTERNATIVA: Record<string, string> = {
   interes: 'saludo2',
   consulta_general: 'saludo2',
@@ -491,6 +493,9 @@ function carpetaIntenciones(): string {
 /** Archivos de voz por intencion (puede haber varias variantes de la misma). */
 const archivosIntencion = new Map<string, string[]>();
 
+/** Ultima variante enviada por intencion, para no repetir la misma dos veces seguidas. */
+const ultimaVariante = new Map<string, string>();
+
 /** Manda la nota de voz de una intencion, eligiendo al azar entre sus variantes. */
 async function enviarVozIntencion(sock: WASocket, jid: string, id: string): Promise<boolean> {
   if (!vocesHabilitadas()) return false;
@@ -500,7 +505,13 @@ async function enviarVozIntencion(sock: WASocket, jid: string, id: string): Prom
     if (alternativa && alternativa !== id) return enviarVozIntencion(sock, jid, alternativa);
     return false;
   }
-  const ruta = lista[Math.floor(Math.random() * lista.length)];
+  let ruta = lista[Math.floor(Math.random() * lista.length)];
+  // Si hay mas de una variante, no repite la misma que se mando la vez anterior.
+  if (lista.length > 1 && ruta === ultimaVariante.get(id)) {
+    const otras = lista.filter((r) => r !== ruta);
+    if (otras.length > 0) ruta = otras[Math.floor(Math.random() * otras.length)];
+  }
+  ultimaVariante.set(id, ruta);
   try {
     const datos = await readFile(ruta);
     await sock.sendMessage(jid, { audio: datos, mimetype: 'audio/ogg; codecs=opus', ptt: true });
@@ -529,30 +540,155 @@ async function cargarArchivosIntencion(dir: string): Promise<number> {
 }
 
 /** Version publicada de las intenciones; si cambia, el bot vuelve a bajarlas. */
-async function versionIntenciones(): Promise<string> {
-  try {
-    const respuesta = await fetch(ASSETS_BASE + '/intenciones.version.txt');
-    if (!respuesta.ok) return 'v1';
-    const texto = (await respuesta.text()).trim();
-    return texto || 'v1';
-  } catch { return 'v1'; }
+const VERSION_INTENCIONES = (process.env.INTENCIONES_VERSION ?? 'v2').trim() || 'v2';
+
+/** Cuantas notas de voz se esperan en el disco; si hay menos, se vuelve a bajar el paquete. */
+const AUDIOS_ESPERADOS = Number(process.env.INTENCIONES_AUDIOS ?? '560') || 560;
+
+/** De donde sale el paquete (tar.gz con los .ogg adentro). Se puede cambiar con una variable de entorno. */
+/** El paquete vive como archivo del release "audios-560" del repo de archivos del negocio. */
+const PAQUETE_POR_DEFECTO = 'https://github.com/rennyardiladev/fabrica-peluches-assets/releases/download/audios-560/voz560.tar.gz';
+
+function paqueteIntenciones(): string {
+  return (process.env.INTENCIONES_PAQUETE_URL ?? PAQUETE_POR_DEFECTO).trim();
 }
 
-/** Baja las intenciones (base64 partido en trozos) y las deja como .ogg en el disco del bot. */
+async function versionPublicada(): Promise<string> {
+  try {
+    const respuesta = await fetch(ASSETS_BASE + '/intenciones.version.txt');
+    if (!respuesta.ok) return VERSION_INTENCIONES;
+    const texto = (await respuesta.text()).trim();
+    return texto || VERSION_INTENCIONES;
+  } catch { return VERSION_INTENCIONES; }
+}
+
+/** Baja el paquete de notas de voz: binario, base64 (.b64) o base64 partido (.partNN.b64). */
+async function descargarPaquete(url: string): Promise<Buffer | null> {
+  try {
+    const respuesta = await fetch(url);
+    if (respuesta.ok) {
+      const datos = Buffer.from(await respuesta.arrayBuffer());
+      if (datos.length > 1024) return datos;
+    }
+  } catch { /* se prueba base64 */ }
+  try {
+    const respuesta = await fetch(url + '.b64');
+    if (respuesta.ok) {
+      const datos = Buffer.from((await respuesta.text()).trim(), 'base64');
+      if (datos.length > 1024) return datos;
+    }
+  } catch { /* se prueba partido */ }
+  try {
+    let acumulado = '';
+    for (let i = 1; i <= 400; i += 1) {
+      const respuesta = await fetch(url + '.part' + String(i).padStart(2, '0') + '.b64');
+      if (!respuesta.ok) break;
+      acumulado += (await respuesta.text()).replace(/\s+$/, '');
+    }
+    if (acumulado) {
+      const datos = Buffer.from(acumulado, 'base64');
+      if (datos.length > 1024) return datos;
+    }
+  } catch { /* no hay paquete */ }
+  return null;
+}
+
+/** Descomprime el tar.gz en memoria y devuelve los .ogg por nombre. Sin dependencias ni binarios del sistema. */
+function leerOggDelPaquete(comprimido: Buffer): Map<string, Buffer> {
+  const salida = new Map<string, Buffer>();
+  let datos: Buffer;
+  try { datos = gunzipSync(comprimido); } catch { return salida; }
+  let pos = 0;
+  let nombreLargo = '';
+  while (pos + 512 <= datos.length) {
+    const cabecera = datos.subarray(pos, pos + 512);
+    let vacia = true;
+    for (let i = 0; i < 512; i += 1) { if (cabecera[i] !== 0) { vacia = false; break; } }
+    if (vacia) break;
+    const tamano = parseInt(cabecera.subarray(124, 136).toString('ascii').replace(/\0.*$/, '').trim() || '0', 8) || 0;
+    const tipo = cabecera[156] === 0 ? '0' : String.fromCharCode(cabecera[156]);
+    const inicio = pos + 512;
+    const contenido = datos.subarray(inicio, inicio + tamano);
+    if (tipo === 'x' || tipo === 'g' || tipo === 'L') {
+      // Cabecera extendida (pax o GNU): el nombre real del archivo viene adentro.
+      const texto = contenido.toString('utf8');
+      const pax = texto.match(/(?:^|\n)\d+ path=([^\n]+)/);
+      const gnu = texto.match(/^([^\0\n]+)/);
+      nombreLargo = (pax ? pax[1] : gnu ? gnu[1] : '').trim();
+    } else if (tipo === '0' || tipo === '7') {
+      const crudo = nombreLargo || cabecera.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+      nombreLargo = '';
+      const nombre = crudo.split('/').pop() || '';
+      if (nombre.endsWith('.ogg') && tamano > 0) salida.set(nombre, Buffer.from(contenido));
+    } else {
+      nombreLargo = '';
+    }
+    pos = inicio + Math.ceil(tamano / 512) * 512;
+  }
+  return salida;
+}
+
+/** Deja el paquete de notas de voz en el disco del bot: borra lo viejo y escribe los .ogg nuevos. */
+async function instalarPaquete(dir: string): Promise<{ intenciones: number; audios: number; bytes: number } | null> {
+  const comprimido = await descargarPaquete(paqueteIntenciones());
+  if (!comprimido) return null;
+  const archivos = leerOggDelPaquete(comprimido);
+  if (archivos.size === 0) {
+    console.error('[archivos] el paquete no trae notas de voz');
+    return null;
+  }
+  // Se escribe en una carpeta aparte y se cambia al final: si algo falla a mitad de la
+  // escritura, los audios que ya estaban en el disco siguen sirviendo.
+  const temporal = dir + '-nuevo';
+  await rm(temporal, { recursive: true, force: true });
+  await mkdir(temporal, { recursive: true });
+  let bytes = 0;
+  for (const [nombre, contenido] of archivos) {
+    await writeFile(path.join(temporal, nombre), contenido);
+    bytes += contenido.length;
+  }
+  await rm(dir, { recursive: true, force: true });
+  await rename(temporal, dir);
+  const intenciones = await cargarArchivosIntencion(dir);
+  return { intenciones, audios: archivos.size, bytes };
+}
+
+/** Cuenta los .ogg que hay cargados en memoria (560 con el paquete completo). */
+function contarAudiosEnDisco(): number {
+  let total = 0;
+  for (const lista of archivosIntencion.values()) total += lista.length;
+  return total;
+}
+
+/** Deja las notas de voz de cada intencion en el disco del bot (560 archivos, 51 intenciones). */
 async function prepararIntenciones(): Promise<void> {
   const dir = carpetaIntenciones();
-  const version = await versionIntenciones();
+  const version = await versionPublicada();
   const marca = path.join(dir, 'version.txt');
+  let enDisco = 0;
+  let audiosEnDisco = 0;
+  try { enDisco = await cargarArchivosIntencion(dir); audiosEnDisco = contarAudiosEnDisco(); } catch { enDisco = 0; }
   try {
     const guardada = (await readFile(marca, 'utf8')).trim();
-    if (guardada && guardada === version) {
-      const cuantas = await cargarArchivosIntencion(dir);
-      if (cuantas > 0) {
-        console.log('[archivos] intenciones ya en disco', version, 'intenciones', cuantas);
-        return;
-      }
+    if (guardada && guardada === version && audiosEnDisco >= AUDIOS_ESPERADOS) {
+      console.log('[archivos] intenciones ya en disco', version, 'intenciones', enDisco, 'audios', audiosEnDisco);
+      return;
     }
-  } catch { /* hay que bajarlas */ }
+  } catch { /* hay que instalarlas */ }
+
+  // 1) El paquete tar.gz: una sola descarga con las 560 notas de voz.
+  try {
+    const puesto = await instalarPaquete(dir);
+    if (puesto) {
+      await writeFile(marca, version);
+      console.log('[archivos] intenciones listas', puesto.intenciones, 'audios', puesto.audios, 'bytes', puesto.bytes, version);
+      return;
+    }
+  } catch (error) {
+    console.error('[archivos] paquete de intenciones fallo', error instanceof Error ? error.message : error);
+  }
+
+  // 2) El formato viejo: un JSON en base64 partido en trozos.
   let texto = '';
   for (let i = 1; i <= 400; i += 1) {
     try {
@@ -591,6 +727,7 @@ async function prepararIntenciones(): Promise<void> {
   console.log('[archivos] intenciones listas', intenciones, 'audios', cuantas, 'bytes', bytes, version);
 }
 
+
 export class FlowManager implements Plugin {
   name = 'FlowManager';
 
@@ -599,6 +736,10 @@ export class FlowManager implements Plugin {
   setup(bot: BotCore): void {
     void prepararArchivos();
     void prepararIntenciones();
+    // Cada 10 minutos revisa si hay notas de voz nuevas publicadas: si cambia la version,
+    // las baja y las usa sin reiniciar el bot.
+    const vigilancia = setInterval(() => { void prepararIntenciones(); }, 10 * 60 * 1000);
+    if (typeof vigilancia.unref === 'function') vigilancia.unref();
     bot.onMessage(async (sock, msg, helpers) => {
       let text = helpers.getText().trim();
       let viaVoice = false;
@@ -875,4 +1016,4 @@ async function prepararArchivos(): Promise<void> {
       console.log('[archivos] ok', ruta, info.size);
     } catch { /* ignorar */ }
   }
-                  }
+                        }
