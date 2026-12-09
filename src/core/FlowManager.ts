@@ -379,19 +379,19 @@ const REGLAS: Array<{ id: string; peso: number; fuerte: string[]; normal: string
   { id: 'redes', peso: 1.2, fuerte: ['instagram', 'facebook', 'tiktok', 'redes sociales', 'redes', 'pagina web', 'la pagina', 'pagina', 'whatsapp'], normal: [] },
   { id: 'catalogo_link', peso: 1.3, fuerte: ['catalogo', 'catalogos', 'me lo puedes enviar', 'me lo envias', 'me lo mandas', 'mandamelo', 'me mandas el catalogo', 'me pasas el catalogo', 'enviame el catalogo', 'lista de precios', 'pdf'], normal: [] },
   { id: 'descuento', peso: 1.5, fuerte: ['descuento', 'descuentos', 'rebaja', 'rebajas', 'promocion', 'promociones', 'oferta', 'ofertas', 'precio especial', 'me lo deja en', 'me hacen precio'], normal: ['mas barato'] },
-  { id: 'stock', peso: 1.4, fuerte: ['stock', 'disponible', 'disponibles', 'disponibilidad', 'hay existencia', 'existencias', 'esta agotado', 'agotado', 'quedan unidades', 'quedan disponibles'], normal: [] },
+  { id: 'stock', peso: 1.4, fuerte: ['stock', 'disponible', 'disponibles', 'disponibilidad', 'hay existencia', 'existencias', 'esta agotado', 'agotado', 'quedan unidades', 'quedan disponibles', 'lo tienen', 'la tienen', 'los tienen'], normal: [] },
   { id: 'demora', peso: 1.4, fuerte: ['cuanto se demora', 'cuanto demora', 'cuanto tarda', 'cuanto tiempo', 'tiempo de entrega', 'cuando llega', 'cuando me llega', 'cuando me llegaria', 'para cuando', 'demora', 'demoras', 'tarda', 'llega manana'], normal: ['rapido', 'tiempo', 'llegaria', 'llegar', 'llegan', 'entrega'] },
-  { id: 'foto', peso: 1.4, fuerte: ['foto', 'fotos', 'imagen', 'imagenes', 'mandame una foto', 'me lo muestras', 'muestrame', 'ver el peluche', 'video del peluche'], normal: ['muestra', 'ensename', 'verlo', 'mostrar'] },
+  { id: 'foto', peso: 1.4, fuerte: ['foto', 'fotos', 'imagen', 'imagenes', 'mandame una foto', 'me lo muestras', 'me lo muestra', 'me muestra', 'me muestras', 'muestrame', 'muestreme', 'ver el peluche', 'video del peluche'], normal: ['muestra', 'ensename', 'verlo', 'mostrar'] },
   { id: 'regalo', peso: 1.4, fuerte: ['es para un regalo', 'para un regalo', 'para regalar', 'regalo', 'regalito', 'cumpleanos', 'aniversario', 'dia de la madre', 'dia del padre', 'san valentin', 'navidad', 'para mi novia', 'para mi novio', 'regalarle', 'regalar', 'novia', 'novio', 'para mi esposa', 'para mi esposo', 'para mi hijo', 'para mi hija', 'sorpresa'], normal: ['detalle', 'obsequio'] },
   { id: 'interes', peso: 1.2, fuerte: ['me interesa', 'me interesaria', 'estoy interesado', 'estoy interesada', 'me gustaria', 'me llamo la atencion', 'vi este peluche', 'vi un peluche', 'vi este modelo', 'vi su pagina', 'vi el anuncio', 'me gusta ese', 'quiero preguntar', 'quiero saber mas', 'quiero averiguar', 'quisiera saber', 'interesado', 'interesada'], normal: ['preguntar', 'averiguar', 'interesa'] },
   { id: 'consulta_general', peso: 1.2, fuerte: ['tengo una pregunta', 'tengo una duda', 'una consulta', 'quiero consultar', 'necesito informacion', 'me puede ayudar', 'me pueden ayudar', 'me ayudan', 'me ayudas', 'me podria ayudar', 'mas informacion', 'necesito saber', 'queria preguntar', 'consultar', 'inquietud', 'tengo una inquietud'], normal: ['pregunta', 'consulta', 'duda', 'informacion', 'ayuda', 'asesoria'] },
   { id: 'quien_eres', peso: 1.5, fuerte: ['eres un bot', 'es un bot', 'eres una maquina', 'es automatico', 'esto es automatico', 'con quien hablo', 'eres real', 'eres una persona', 'eres una persona real', 'hablo con una persona'], normal: ['bot', 'automatico'] },
   { id: 'horario', peso: 1.3, fuerte: ['horario', 'a que hora atienden', 'estan abiertos', 'atienden hoy', 'abren', 'cierran', 'hora de atencion'], normal: ['domingo', 'sabado'] },
-  { id: 'retiro', peso: 1.4, fuerte: ['puedo recoger', 'pasar a recoger', 'ir a recoger', 'retirar', 'ir a la fabrica', 'visitar la fabrica', 'puedo ir', 'recoger en persona'], normal: ['recoger', 'retiro'] },
+  { id: 'retiro', peso: 1.4, fuerte: ['puedo recoger', 'pasar a recoger', 'pasar a buscar', 'pasar a buscarlo', 'voy a buscarlo', 'ir a recoger', 'retirar', 'ir a la fabrica', 'visitar la fabrica', 'puedo ir', 'recoger en persona'], normal: ['recoger', 'retiro'] },
   { id: 'como_llegar', peso: 1.6, fuerte: ['como llego', 'como llegar', 'como hago para llegar', 'como voy', 'como hago para ir', 'ir a la fabrica', 'visitar la fabrica', 'vienen hasta mi negocio', 'envian un vendedor', 'mandan un vendedor', 'viene un vendedor', 'me lo llevan hasta', 'me lo llevan', 'hasta la puerta', 'a la puerta del negocio', 'puerta de tu negocio', 'domicilio gratis', 'no tengo como ir', 'me queda lejos', 'puedo visitarlos', 'ir hasta alla'], normal: ['llegar', 'llego', 'visitar'] },
   { id: 'gracias', peso: 0.8, fuerte: ['gracias', 'mil gracias', 'te agradezco', 'muy amable', 'agradecido', 'agradecida'], normal: [] },
   { id: 'despedida', peso: 1.0, fuerte: ['adios', 'chao', 'chau', 'hasta luego', 'hasta pronto', 'nos vemos', 'me voy', 'bye', 'hasta manana'], normal: [] },
-  { id: 'humano', peso: 1.4, fuerte: ['hablar con una persona', 'hablar con alguien', 'con una persona', 'una persona real', 'alguien real', 'atencion al cliente', 'servicio al cliente', 'asesor', 'asesora', 'humano', 'agente', 'vendedor', 'vendedora', 'persona'], normal: ['alguien'] },
+  { id: 'humano', peso: 1.4, fuerte: ['hablar con una persona', 'hablar con alguien', 'con una persona', 'una persona real', 'alguien real', 'me atiende alguien', 'atiende alguien', 'alguien me atiende', 'hay alguien', 'atencion al cliente', 'servicio al cliente', 'asesor', 'asesora', 'humano', 'agente', 'vendedor', 'vendedora', 'persona'], normal: ['alguien'] },
   { id: 'saludo2', peso: 0.4, fuerte: ['hola', 'buenas', 'buenos dias', 'buenas tardes', 'buenas noches', 'saludos', 'hey', 'que tal', 'que mas', 'buen dia', 'epa'], normal: [] }
 ];
 
@@ -451,13 +451,14 @@ const PETICIONES_CONCRETAS: Array<[string, RegExp]> = [
   ['catalogo_link', /\b(catalog\w*|lista de precios|pasame el pdf|me pasas el pdf|mandame el pdf)\b/],
   ['pago_bolivares', /\b(bolivares|bolivar|tasa del dia|pago movil|en bs)\b/],
   ['contra_entrega', /\b(contra ?entrega|pago al recibir|pagar al recibir|pago cuando (llegue|lo reciba))\b/],
-  ['ubicacion', /\b(ubicacion|ubicados|ubicado|donde (quedan|estan|es|atienden|los hacen|los venden)|direccion|sucursal|local fisico|tienda fisica|tienen (local|tienda)|hay (local|tienda)|en que (ciudad|estado|parte) (estan|quedan))\b/],
-  ['horario', /\b(horario|horarios|a que hora (atienden|abren|cierran)|estan abiertos|(atienden|abren|trabajan|abierto|abiertos)( los| el| este| hoy)? (domingos?|sabados?|hoy)|domingos? (atienden|abren|trabajan))\b/],
+  ['ubicacion', /\b(ubicacion|ubicados|ubicado|donde (queda|quedan|estan|es|atienden|los hacen|los venden|los puedo ver|los veo|lo puedo ver)|son de (venezuela|colombia|tachira|rubio)|direccion|sucursal|local fisico|tienda fisica|tienen (local|tienda)|hay (local|tienda)|en que (ciudad|estado|parte))\b/],
+  ['horario', /\b(hasta que hora|horario|horarios|a que hora (atienden|abren|cierran)|estan abiertos|(atienden|abren|trabajan|abierto|abiertos)( los| el| este| hoy)? (domingos?|sabados?|hoy)|domingos? (atienden|abren|trabajan))\b/],
   ['factura_iva', /\b(factura|factura fiscal|factura electronica|iva|rut|nit)\b/],
   ['pagos', /\b(formas? de pago|medios? de pago|como (pago|se paga|puedo pagar|hago para pagar)|transferencia|tarjeta de credito|aceptan (tarjeta|transferencia|pago movil))\b/],
+  ['demora', /\b(en cuantos dias|cuantos dias (tarda|tardan|demora|demoran)|cuando (me )?llega|cuanto (tarda|se demora))\b/],
   ['envios', /\b(hacen envios|envian a|mandan a|llega a|llegan a|cuanto (es|vale|cuesta) el envio|mrw|zoom|servientrega|interrapidisimo|domicilio)\b/],
   ['mayoreo', /\b(al mayor|por mayor|mayorista|mayoreo|al detal|por detal|docena|docenas)\b/],
-  ['stock', /\b(esta disponible|lo tienen disponible|tienen disponible|hay disponibilidad|hay existencia|esta agotado|se agoto)\b/],
+  ['stock', /\b(esta disponible|lo tienen|la tienen|los tienen|tienen disponible|hay disponibilidad|hay existencia|esta agotado|se agoto)\b/],
   ['descuento', /\b(descuento|descuentos|rebaja|rebajas|promocion|promociones|oferta|ofertas|precio especial|me hacen precio|me hace precio|por varios|por cantidad)\b/],
   ['precios_general', /\b(precio|precios|cuanto (vale|cuesta|salen?|esta|es)|a como (sale|salen|esta)|valor|tarifa|cotizacion|cuanto cobran)\b/]
 ];
@@ -470,10 +471,12 @@ function clasificarIntencion(entrada: string): string | null {
   const filas = puntuar(texto, conjunto);
   const mejor = filas.length > 0 ? filas[0] : null;
 
+  // Si pregunta por descuento, gana el descuento aunque nombre una cantidad.
+  const pideDescuento = /\b(descuento|descuentos|rebaja|rebajas|promocion|promociones|oferta|ofertas)\b/.test(texto);
   // Cantidad grande ("llevo 50 unidades", "20 piezas") es pregunta de mayoreo.
-  if (/\b\d{2,}\b/.test(texto) && /\b(unidades|piezas)\b/.test(texto)) return 'mayoreo';
+  if (!pideDescuento && /\b\d{2,}\b/.test(texto) && /\b(unidades|piezas)\b/.test(texto)) return 'mayoreo';
   // "10 peluches", "20 llaveros": cantidad grande es pregunta de mayoreo.
-  if (/\b(1[0-9]|[2-9][0-9]|\d{3,})\s+(unidades|piezas|peluches|llaveros|cojines|docenas)\b/.test(texto)) return 'mayoreo';
+  if (!pideDescuento && /\b(1[0-9]|[2-9][0-9]|\d{3,}|veinte|treinta|cuarenta|cincuenta|cien)\s+(unidades?|piezas?|peluches?|llaveros?|cojines?|docenas?)\b/.test(texto)) return 'mayoreo';
 
   // Tamanos: "el de 40", "cuanto el de 60", "el grande", "el de un metro".
   const conProducto = tieneAlguna(texto, PRODUCTOS);
@@ -1078,4 +1081,4 @@ async function prepararArchivos(): Promise<void> {
       console.log('[archivos] ok', ruta, info.size);
     } catch { /* ignorar */ }
   }
-   }
+    }
