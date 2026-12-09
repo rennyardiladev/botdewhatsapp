@@ -272,14 +272,27 @@ export class FlowManager implements Plugin {
         return true;
       }
 
-      for (const rule of this.getRules()) {
-        if (rule.enabled === false) continue;
-        const input = text.toLocaleLowerCase();
-        const trigger = rule.trigger.toLocaleLowerCase();
-        const matched = rule.exact ? input === trigger : input.includes(trigger);
-        if (!matched) continue;
-        const jid = msg.key.remoteJid!;
-        const reply = personalize(rule.response, msg.pushName);
+      // Elige el flujo mas especifico que coincida, no el primero de la lista.
+      // Un saludo solo gana cuando no coincide ningun otro tema, y si coinciden
+      // dos temas distintos (precios y pagos) se contestan los dos en un mensaje.
+      const entrada = normalizeText(text);
+      const candidatos = this.getRules()
+        .filter(rule => rule.enabled !== false)
+        .map((rule, orden) => ({ rule, orden, puntaje: scoreRule(entrada, rule) }))
+        .filter(x => x.puntaje > 0);
+      if (candidatos.length === 0) return false;
+      const temas = candidatos.filter(x => !esSaludo(x.rule.trigger));
+      const elegidos = (temas.length > 0 ? temas : candidatos).sort((a, b) => a.orden - b.orden);
+      const jid = msg.key.remoteJid!;
+      const vistos = new Set<string>();
+      const partes: string[] = [];
+      for (const x of elegidos) {
+        const respuesta = personalize(x.rule.response, msg.pushName);
+        if (vistos.has(respuesta)) continue;
+        vistos.add(respuesta);
+        partes.push(respuesta);
+      }
+      const reply = partes.join('\n\n');
         if (viaVoice && voiceRepliesEnabled() && await trySendVoice(sock, jid, reply)) return true;
         const human = humanizeEnabled();
         if (human) {
@@ -300,9 +313,66 @@ export class FlowManager implements Plugin {
         } finally {
           if (human) { try { await sock.sendPresenceUpdate('paused', jid); } catch { /* ignorar */ } }
         }
-        return true;
-      }
-      return false;
+      await maybeSendDocuments(sock, jid, elegidos.map(x => x.rule.trigger));
+      return true;
     });
+  }
+}
+
+const SALUDOS = new Set(['hola', 'holaa', 'buenas', 'buenos', 'buen dia', 'saludos', 'hey', 'buenas tardes', 'buenas noches']);
+
+function normalizeText(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function esSaludo(trigger: string): boolean {
+  return SALUDOS.has(normalizeText(trigger));
+}
+
+// Puntaje: palabras del disparador presentes como palabra completa (10 cada una)
+// mas el largo del disparador si aparece completo. El disparador mas especifico gana.
+function scoreRule(entrada: string, rule: FlowRule): number {
+  const trigger = normalizeText(rule.trigger);
+  if (!trigger) return 0;
+  if (rule.exact) return entrada === trigger ? 1000 + trigger.length : 0;
+  const palabras = trigger.split(' ').filter(Boolean);
+  let presentes = 0;
+  for (const palabra of palabras) {
+    const escapada = palabra.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp('(^|[^a-z0-9])' + escapada + '([^a-z0-9]|$)').test(entrada)) presentes += 1;
+  }
+  const completo = entrada.includes(trigger) ? trigger.length : 0;
+  if (presentes === 0 && completo === 0) return 0;
+  return presentes * 10 + completo;
+}
+
+// Envio de documentos con nombre y tipo. Apagado por defecto: solo funciona con
+// CATALOGO_DOCS en on/true/1/si, para no cambiar el comportamiento de ningun flujo.
+function documentosHabilitados(): boolean {
+  const valor = (process.env.CATALOGO_DOCS ?? 'off').trim().toLowerCase();
+  return ['on', 'true', '1', 'si', 'sí'].includes(valor);
+}
+
+async function maybeSendDocuments(sock: WASocket, jid: string, triggers: string[]): Promise<void> {
+  if (!documentosHabilitados()) return;
+  if (!triggers.some(t => ['catalogo', 'catálogo'].includes(t.toLowerCase()))) return;
+  const documentos = [
+    { ruta: process.env.CATALOGO_PELUCHES_PATH ?? '/data/catalogos/catalogo-peluches.pdf', nombre: 'Catalogo-Peluches-2026.pdf' },
+    { ruta: process.env.CATALOGO_COJINES_PATH ?? '/data/catalogos/catalogo-cojines.pdf', nombre: 'Catalogo-Cojines-2026.pdf' }
+  ];
+  for (const documento of documentos) {
+    try {
+      const { MessageMedia } = await import('whatsapp-web.js');
+      const media = MessageMedia.fromFilePath(documento.ruta);
+      await sock.sendMessage(jid, { document: media, mimetype: 'application/pdf', fileName: documento.nombre });
+    } catch (error) {
+      console.error('[docs] No pude enviar', documento.ruta, error instanceof Error ? error.message : error);
+    }
   }
 }
