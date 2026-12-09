@@ -753,6 +753,86 @@ for (const regla of REGLAS) {
 }
 const INTENCIONES = REGLAS.map(r => r.id).concat(TAMANOS.map(t => t.id)).filter((v, i, a) => a.indexOf(v) === i);
 
+/** Junta dos notas de voz en un solo ogg, con una pausa natural entre ellas y sin costura audible.
+ *  Se decodifican las dos, se mete un silencio corto en medio y se vuelve a codificar una sola vez. */
+function juntarVoces(rutaA: string, rutaB: string, pausaMs = 220): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const ff = spawn('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error',
+      '-i', rutaA, '-i', rutaB,
+      '-f', 'lavfi', '-t', String(pausaMs / 1000), '-i', 'anullsrc=r=48000:cl=mono',
+      '-filter_complex', '[0:a][2:a][1:a]concat=n=3:v=0:a=1[out]',
+      '-map', '[out]', '-ac', '1', '-ar', '48000',
+      '-c:a', 'libopus', '-b:a', '32k', '-application', 'voip', '-f', 'ogg', 'pipe:1'
+    ]);
+    const chunks: Buffer[] = [];
+    let errText = '';
+    const timer = setTimeout(() => { ff.kill('SIGKILL'); reject(new Error('ffmpeg: tiempo agotado')); }, 20000);
+    ff.stdout.on('data', (c: Buffer) => chunks.push(c));
+    ff.stderr.on('data', (c: Buffer) => { errText += c.toString(); });
+    ff.on('error', (e) => { clearTimeout(timer); reject(e); });
+    ff.on('close', (code) => {
+      clearTimeout(timer);
+      const out = Buffer.concat(chunks);
+      if (code === 0 && out.length > 0) resolve(out);
+      else reject(new Error(`ffmpeg salió con código ${code}: ${errText.slice(0, 200)}`));
+    });
+    ff.stdin.on('error', () => { /* si ffmpeg falla, 'close' informa el error */ });
+    ff.stdin.end();
+  });
+}
+
+/** Abridores ("claro que sí", "con gusto", ...) que se pegan delante de cualquier respuesta. */
+function abridoresHabilitados(): boolean {
+  return (process.env.ABRIDORES ?? 'on').trim().toLowerCase() !== 'off';
+}
+
+/** Ultimo abridor usado en cada chat, para no repetirlo dos veces seguidas con la misma persona. */
+const ultimoAbridor = new Map<string, string>();
+
+/** Elige un abridor al azar, evitando el que se acaba de usar en ese chat. */
+function elegirAbridor(jid: string): string | null {
+  const lista = archivosIntencion.get('abridor') || [];
+  if (lista.length === 0) return null;
+  const anterior = ultimoAbridor.get(jid);
+  const otras = lista.length > 1 ? lista.filter((r) => r !== anterior) : lista;
+  const ruta = otras[Math.floor(Math.random() * otras.length)];
+  ultimoAbridor.set(jid, ruta);
+  return ruta;
+}
+
+// Cuantas veces se pregunta cada intencion: sirve para saber donde grabar respuestas completas.
+const contadoresIntencion = new Map<string, number>();
+let contadoresCargados = false;
+
+function archivoContadores(): string {
+  return path.join(process.env.DATA_DIR ?? './data', 'contadores.json');
+}
+
+async function cargarContadores(): Promise<void> {
+  if (contadoresCargados) return;
+  contadoresCargados = true;
+  try {
+    const texto = await readFile(archivoContadores(), 'utf8');
+    const datos = JSON.parse(texto) as Record<string, unknown>;
+    for (const [clave, valor] of Object.entries(datos)) contadoresIntencion.set(clave, Number(valor) || 0);
+  } catch { /* todavia no hay contadores */ }
+}
+
+async function contarIntencion(id: string): Promise<void> {
+  contadoresIntencion.set(id, (contadoresIntencion.get(id) ?? 0) + 1);
+  try {
+    await mkdir(path.dirname(archivoContadores()), { recursive: true });
+    await writeFile(archivoContadores(), JSON.stringify(Object.fromEntries(contadoresIntencion), null, 2));
+  } catch { /* si no se puede guardar, el conteo en memoria sigue */ }
+}
+
+/** Ranking de intenciones pedidas, de mas a menos. */
+function rankingIntenciones(cuantas: number): string {
+  const filas = [...contadoresIntencion.entries()].sort((a, b) => b[1] - a[1]).slice(0, cuantas);
+  return filas.map(([id, n]) => id + ' ' + n).join(' | ');
+}
+
 function carpetaIntenciones(): string {
   return path.join(carpetaAssets(), 'intenciones');
 }
@@ -779,6 +859,19 @@ async function enviarVozIntencion(sock: WASocket, jid: string, id: string): Prom
     if (otras.length > 0) ruta = otras[Math.floor(Math.random() * otras.length)];
   }
   ultimaVariante.set(id, ruta);
+  // Abridor + respuesta en una sola nota de voz: suena como una persona que empieza a hablar.
+  const abridor = abridoresHabilitados() ? elegirAbridor(jid) : null;
+  if (abridor) {
+    try {
+      const junto = await juntarVoces(abridor, ruta);
+      await sock.sendMessage(jid, { audio: junto, mimetype: 'audio/ogg; codecs=opus', ptt: true });
+      console.log('[voz] intencion', id, 'abridor', path.basename(abridor), 'bytes', junto.length);
+      return true;
+    } catch (error) {
+      console.error('[voz] No pude juntar el abridor con la respuesta', error instanceof Error ? error.message : error);
+      // Si falla la union, se manda solo la respuesta: nunca dos audios ni un silencio raro.
+    }
+  }
   try {
     const datos = await readFile(ruta);
     await sock.sendMessage(jid, { audio: datos, mimetype: 'audio/ogg; codecs=opus', ptt: true });
@@ -1003,9 +1096,13 @@ export class FlowManager implements Plugin {
   setup(bot: BotCore): void {
     void prepararArchivos();
     void prepararIntenciones();
+    void cargarContadores();
     // Cada 10 minutos revisa si hay notas de voz nuevas publicadas: si cambia la version,
     // las baja y las usa sin reiniciar el bot.
-    const vigilancia = setInterval(() => { void prepararIntenciones(); }, 10 * 60 * 1000);
+    const vigilancia = setInterval(() => {
+      void prepararIntenciones();
+      console.log('[ranking]', rankingIntenciones(10) || 'sin datos todavia');
+    }, 10 * 60 * 1000);
     if (typeof vigilancia.unref === 'function') vigilancia.unref();
     bot.onMessage(async (sock, msg, helpers) => {
       let text = helpers.getText().trim();
@@ -1029,6 +1126,7 @@ export class FlowManager implements Plugin {
       const entrada = normalizeText(text);
       // Primero la neurona de intencion: si la pregunta cae en una intencion, se responde con su nota de voz.
       const intencion = clasificarIntencion(text);
+      void contarIntencion(intencion ?? 'sin_respuesta');
       console.log('[texto]', recorte(text, 140), '| intencion', intencion ?? 'ninguna',
         '| candidato', ULTIMO_DIAGNOSTICO.candidato, 'crudo', ULTIMO_DIAGNOSTICO.crudo, 'final', ULTIMO_DIAGNOSTICO.final);
       if (!intencion) {
@@ -1332,4 +1430,4 @@ async function prepararArchivos(): Promise<void> {
       console.log('[archivos] ok', ruta, info.size);
     } catch { /* ignorar */ }
   }
-                               }
+     }
