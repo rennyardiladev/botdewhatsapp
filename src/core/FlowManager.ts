@@ -371,7 +371,7 @@ const REGLAS: Array<{ id: string; peso: number; fuerte: string[]; normal: string
   { id: 'envios', peso: 1.2, fuerte: ['envio', 'envios', 'hacen envios', 'costo del envio', 'cuanto el envio', 'mrw', 'servientrega', 'interrapidisimo', 'transportadora', 'mensajeria', 'domicilio', 'mandan a', 'llega a', 'llegan a', 'envian a', 'me lo envian', 'me lo mandan'], normal: ['envias', 'envian', 'enviar'] },
   { id: 'ubicacion', peso: 1.3, fuerte: ['ubicacion', 'ubicados', 'donde quedan', 'donde estan', 'donde es', 'direccion', 'donde los hacen', 'donde atienden', 'sucursal', 'local', 'tienda', 'tienen local'], normal: [] },
   { id: 'pedido', peso: 1.1, fuerte: ['como compro', 'como hago el pedido', 'como hago para comprar', 'quiero comprar', 'quiero pedir', 'quiero uno', 'lo quiero', 'me lo llevo', 'hacer un pedido', 'hacer el pedido', 'pedido', 'pedir', 'comprar', 'ordenar', 'apartar'], normal: ['compra', 'orden', 'reservar'] },
-  { id: 'personalizado', peso: 1.4, fuerte: ['personalizado', 'personalizados', 'personalizar', 'con logo', 'con nombre', 'logo', 'bordado', 'nombre', 'a la medida', 'bordado', 'con mi marca', 'con mi diseno'], normal: ['mi empresa', 'empresarial', 'souvenir', 'souvenires'] },
+  { id: 'personalizado', peso: 1.4, fuerte: ['personalizado', 'personalizados', 'personalizar', 'con foto', 'con la foto', 'con foto del', 'con imagen', 'con logo', 'con nombre', 'logo', 'bordado', 'nombre', 'a la medida', 'bordado', 'con mi marca', 'con mi diseno'], normal: ['mi empresa', 'empresarial', 'souvenir', 'souvenires'] },
   { id: 'material', peso: 1.3, fuerte: ['material', 'materiales', 'de que estan hechos', 'de que son', 'fibra siliconada', 'tela', 'calidad', 'hipoalergenico'], normal: ['suave', 'suavecito'] },
   { id: 'lavado', peso: 1.4, fuerte: ['lavar', 'lavado', 'lavo', 'lavan', 'lavarlo', 'lavarla', 'lavarlos', 'se lava', 'lavadora', 'limpiar', 'limpieza', 'mancha', 'manchas'], normal: ['sucio'] },
   { id: 'garantia', peso: 1.4, fuerte: ['garantia', 'defecto', 'defectuoso', 'reclamo', 'devolucion', 'me lo cambian', 'lo cambio', 'llego roto', 'vino roto', 'mal estado'], normal: ['cambio', 'reponer'] },
@@ -388,6 +388,7 @@ const REGLAS: Array<{ id: string; peso: number; fuerte: string[]; normal: string
   { id: 'quien_eres', peso: 1.5, fuerte: ['eres un bot', 'es un bot', 'eres una maquina', 'es automatico', 'esto es automatico', 'con quien hablo', 'eres real', 'eres una persona', 'eres una persona real', 'hablo con una persona'], normal: ['bot', 'automatico'] },
   { id: 'horario', peso: 1.3, fuerte: ['horario', 'a que hora atienden', 'estan abiertos', 'atienden hoy', 'abren', 'cierran', 'hora de atencion'], normal: ['domingo', 'sabado'] },
   { id: 'retiro', peso: 1.4, fuerte: ['puedo recoger', 'pasar a recoger', 'ir a recoger', 'retirar', 'ir a la fabrica', 'visitar la fabrica', 'puedo ir', 'recoger en persona'], normal: ['recoger', 'retiro'] },
+  { id: 'como_llegar', peso: 1.6, fuerte: ['como llego', 'como llegar', 'como hago para llegar', 'como voy', 'como hago para ir', 'ir a la fabrica', 'visitar la fabrica', 'vienen hasta mi negocio', 'envian un vendedor', 'mandan un vendedor', 'viene un vendedor', 'me lo llevan hasta', 'me lo llevan', 'hasta la puerta', 'a la puerta del negocio', 'puerta de tu negocio', 'domicilio gratis', 'no tengo como ir', 'me queda lejos', 'puedo visitarlos', 'ir hasta alla'], normal: ['llegar', 'llego', 'visitar'] },
   { id: 'gracias', peso: 0.8, fuerte: ['gracias', 'mil gracias', 'te agradezco', 'muy amable', 'agradecido', 'agradecida'], normal: [] },
   { id: 'despedida', peso: 1.0, fuerte: ['adios', 'chao', 'chau', 'hasta luego', 'hasta pronto', 'nos vemos', 'me voy', 'bye', 'hasta manana'], normal: [] },
   { id: 'humano', peso: 1.4, fuerte: ['hablar con una persona', 'hablar con alguien', 'con una persona', 'una persona real', 'alguien real', 'atencion al cliente', 'servicio al cliente', 'asesor', 'asesora', 'humano', 'agente', 'vendedor', 'vendedora', 'persona'], normal: ['alguien'] },
@@ -430,6 +431,37 @@ function puntuar(texto: string, conjunto: Set<string>): Array<{ id: string; crud
   return filas;
 }
 
+// Ciudad y estado de la empresa: se configuran con la variable UBICACION, no van escritas en el codigo.
+const ZONA_CLAVES = (process.env.UBICACION ?? 'Rubio, estado Tachira')
+  .toLowerCase()
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .split(/[^a-z]+/)
+  .filter(function (p) { return p.length >= 4 && ['estado', 'municipio', 'ciudad', 'pais'].indexOf(p) < 0; });
+
+// Intenciones genericas: cuando gana una de estas, manda la tabla de peticiones concretas.
+const GENERICAS = ['saludo2', 'gracias', 'interes', 'consulta_general', 'regalo', 'despedida', 'humano', 'quien_eres',
+  'precios_general', 'stock', 'pagos', 'pago_dolares', 'pago_bolivares', 'descuento', 'envios', 'demora', 'catalogo_link',
+  'modelos_peluches', 'foto', 'material', 'lavado', 'garantia', 'fabrica', 'redes', 'personalizado', 'ubicacion', 'horario',
+  'retiro', 'mayoreo', 'contra_entrega', 'factura_iva', 'pedido'];
+
+// Peticiones concretas, en orden de prioridad. Si el cliente pide una de estas cosas,
+// la respuesta lleva esa informacion; solo se pregunta de vuelta cuando no hay nada que contestar.
+const PETICIONES_CONCRETAS: Array<[string, RegExp]> = [
+  ['catalogo_link', /\b(catalog\w*|lista de precios|pasame el pdf|me pasas el pdf|mandame el pdf)\b/],
+  ['pago_bolivares', /\b(bolivares|bolivar|tasa del dia|pago movil|en bs)\b/],
+  ['contra_entrega', /\b(contra ?entrega|pago al recibir|pagar al recibir|pago cuando (llegue|lo reciba))\b/],
+  ['ubicacion', /\b(ubicacion|ubicados|ubicado|donde (quedan|estan|es|atienden|los hacen|los venden)|direccion|sucursal|local fisico|tienda fisica|tienen (local|tienda)|hay (local|tienda)|en que (ciudad|estado|parte) (estan|quedan))\b/],
+  ['horario', /\b(horario|horarios|a que hora (atienden|abren|cierran)|estan abiertos|(atienden|abren|trabajan|abierto|abiertos)( los| el| este| hoy)? (domingos?|sabados?|hoy)|domingos? (atienden|abren|trabajan))\b/],
+  ['factura_iva', /\b(factura|factura fiscal|factura electronica|iva|rut|nit)\b/],
+  ['pagos', /\b(formas? de pago|medios? de pago|como (pago|se paga|puedo pagar|hago para pagar)|transferencia|tarjeta de credito|aceptan (tarjeta|transferencia|pago movil))\b/],
+  ['envios', /\b(hacen envios|envian a|mandan a|llega a|llegan a|cuanto (es|vale|cuesta) el envio|mrw|zoom|servientrega|interrapidisimo|domicilio)\b/],
+  ['mayoreo', /\b(al mayor|por mayor|mayorista|mayoreo|al detal|por detal|docena|docenas)\b/],
+  ['stock', /\b(esta disponible|lo tienen disponible|tienen disponible|hay disponibilidad|hay existencia|esta agotado|se agoto)\b/],
+  ['descuento', /\b(descuento|descuentos|rebaja|rebajas|promocion|promociones|oferta|ofertas|precio especial|me hacen precio|me hace precio|por varios|por cantidad)\b/],
+  ['precios_general', /\b(precio|precios|cuanto (vale|cuesta|salen?|esta|es)|a como (sale|salen|esta)|valor|tarifa|cotizacion|cuanto cobran)\b/]
+];
+
 function clasificarIntencion(entrada: string): string | null {
   const normal = normalizar(entrada);
   if (!normal) return null;
@@ -444,13 +476,25 @@ function clasificarIntencion(entrada: string): string | null {
   if (/\b(1[0-9]|[2-9][0-9]|\d{3,})\s+(unidades|piezas|peluches|llaveros|cojines|docenas)\b/.test(texto)) return 'mayoreo';
 
   // Tamanos: "el de 40", "cuanto el de 60", "el grande", "el de un metro".
+  const conProducto = tieneAlguna(texto, PRODUCTOS);
   let tamano = null;
   for (const t of TAMANOS) { if (tieneAlguna(texto, t.claves)) { tamano = t.id; break; } }
   if (tamano) {
     const conPrecio = tieneAlguna(texto, CONTEXTO_PRECIO);
-    const conProducto = tieneAlguna(texto, PRODUCTOS);
     const flojo = !mejor || ['saludo2', 'gracias', 'interes', 'consulta_general', 'regalo', 'despedida', 'humano'].indexOf(mejor.id) >= 0;
     if (!conProducto && (conPrecio || flojo || mejor.final < 4)) return tamano;
+  }
+
+  // Lo que el cliente pide concreto se contesta con la informacion, no con una pregunta de vuelta.
+  // "Quiero saber los catalogos de peluches que tienen disponibles" pide el catalogo, aunque
+  // "disponibles" tambien suene a stock: por eso esta tabla va antes del puntaje general.
+  // Pedir el catalogo se contesta con el catalogo, aunque nombren un producto: "el catalogo de osos".
+  if (/\b(catalog\w*|lista de precios|me pasas el pdf|mandame el pdf|pasame el pdf)\b/.test(texto)) return 'catalogo_link';
+  const generica = !mejor || mejor.crudo < 2 || GENERICAS.indexOf(mejor.id) >= 0;
+  if (!conProducto && generica) {
+    for (const par of PETICIONES_CONCRETAS) { if (par[1].test(texto)) return par[0]; }
+    // Nombrar la ciudad o el estado de la empresa (Rubio, Tachira) es pregunta de ubicacion.
+    if (tieneAlguna(texto, ZONA_CLAVES)) return 'ubicacion';
   }
 
   if (!mejor || mejor.crudo < 2) return null;
@@ -540,14 +584,14 @@ async function cargarArchivosIntencion(dir: string): Promise<number> {
 }
 
 /** Version publicada de las intenciones; si cambia, el bot vuelve a bajarlas. */
-const VERSION_INTENCIONES = (process.env.INTENCIONES_VERSION ?? 'v2').trim() || 'v2';
+const VERSION_INTENCIONES = (process.env.INTENCIONES_VERSION ?? 'v3').trim() || 'v3';
 
 /** Cuantas notas de voz se esperan en el disco; si hay menos, se vuelve a bajar el paquete. */
-const AUDIOS_ESPERADOS = Number(process.env.INTENCIONES_AUDIOS ?? '560') || 560;
+const AUDIOS_ESPERADOS = Number(process.env.INTENCIONES_AUDIOS ?? '568') || 568;
 
 /** De donde sale el paquete (tar.gz con los .ogg adentro). Se puede cambiar con una variable de entorno. */
 /** El paquete vive como archivo del release "audios-560" del repo de archivos del negocio. */
-const PAQUETE_POR_DEFECTO = 'https://github.com/rennyardiladev/fabrica-peluches-assets/releases/download/audios-560/voz560.tar.gz';
+const PAQUETE_POR_DEFECTO = 'https://github.com/rennyardiladev/fabrica-peluches-assets/releases/download/audios-568/1-voz568.tar.gz';
 
 function paqueteIntenciones(): string {
   return (process.env.INTENCIONES_PAQUETE_URL ?? PAQUETE_POR_DEFECTO).trim();
@@ -653,7 +697,7 @@ async function instalarPaquete(dir: string): Promise<{ intenciones: number; audi
   return { intenciones, audios: archivos.size, bytes };
 }
 
-/** Cuenta los .ogg que hay cargados en memoria (560 con el paquete completo). */
+/** Cuenta los .ogg que hay cargados en memoria (568 con el paquete completo). */
 function contarAudiosEnDisco(): number {
   let total = 0;
   for (const lista of archivosIntencion.values()) total += lista.length;
@@ -768,15 +812,18 @@ export class FlowManager implements Plugin {
         if (humanizeEnabled()) await sleep(MIN_DELAY_MS);
         const enviada = await enviarVozIntencion(sock, jidVoz, intencion);
         try { await sock.sendPresenceUpdate('paused', jidVoz); } catch { /* ignorar */ }
-        if (enviada) {
-          if (intencion === 'catalogo_link') {
-            await sock.sendMessage(jidVoz, {
-              text: 'Catálogo completo con modelos, medidas y precios: https://fabricadepeluchesmundodisney.com/peluches'
-            });
-            await maybeSendDocuments(sock, jidVoz, ['catalogo']);
-          }
+        // Pedir el catalogo o la ubicacion se contesta con la informacion completa, aunque falle la nota de voz.
+        if (intencion === 'catalogo_link') {
+          await enviarTexto(sock, jidVoz, 'Catálogo completo con modelos, medidas y precios: https://fabricadepeluchesmundodisney.com/peluches');
+          await maybeSendDocuments(sock, jidVoz, ['catalogo'], true);
           return true;
         }
+        // Si la nota de voz de ubicacion no salio, la ciudad va en texto desde la variable UBICACION.
+        if (intencion === 'ubicacion' && !enviada) {
+          await enviarTexto(sock, jidVoz, 'Estamos en ' + ubicacionTexto() + '. Hacemos envíos a todo el país.');
+          return true;
+        }
+        if (enviada) return true;
       }
       const candidatos = this.getRules()
         .filter(rule => rule.enabled !== false)
@@ -886,6 +933,20 @@ function scoreRule(entrada: string, rule: FlowRule): number {
   return completo > 0 ? 10 + completo : 0;
 }
 
+// Texto de apoyo: un envio de texto no debe tumbar la respuesta si WhatsApp devuelve error.
+async function enviarTexto(sock: WASocket, jid: string, texto: string): Promise<void> {
+  try {
+    await sock.sendMessage(jid, { text: texto });
+  } catch (error) {
+    console.error('[texto] no pude enviar el mensaje:', error instanceof Error ? error.message : error);
+  }
+}
+
+// Ciudad y estado de la empresa: se cambia con la variable UBICACION, no se escribe en el codigo.
+function ubicacionTexto(): string {
+  return (process.env.UBICACION ?? 'Rubio, estado Táchira').trim();
+}
+
 // Envio de documentos con nombre y tipo. Apagado por defecto: solo funciona con
 // CATALOGO_DOCS en on/true/1/si, para no cambiar el comportamiento de ningun flujo.
 function documentosHabilitados(): boolean {
@@ -893,8 +954,9 @@ function documentosHabilitados(): boolean {
   return ['on', 'true', '1', 'si', 'sí'].includes(valor);
 }
 
-async function maybeSendDocuments(sock: WASocket, jid: string, triggers: string[]): Promise<void> {
-  if (!documentosHabilitados()) return;
+async function maybeSendDocuments(sock: WASocket, jid: string, triggers: string[], forzar = false): Promise<void> {
+  // forzar: el catalogo se manda siempre que lo pidan, sin depender de CATALOGO_DOCS.
+  if (!forzar && !documentosHabilitados()) return;
   if (!triggers.some(t => ['catalogo', 'catálogo'].includes(t.toLowerCase()))) return;
   const documentos = [
     { ruta: process.env.CATALOGO_PELUCHES_PATH ?? path.join(carpetaAssets(), 'catalogos', 'catalogo-peluches.pdf'), nombre: 'Catalogo-Peluches-2026.pdf' },
@@ -1016,4 +1078,4 @@ async function prepararArchivos(): Promise<void> {
       console.log('[archivos] ok', ruta, info.size);
     } catch { /* ignorar */ }
   }
-                        }
+   }
