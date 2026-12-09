@@ -1,6 +1,7 @@
 import {
   makeWASocket,
   useMultiFileAuthState,
+  fetchLatestBaileysVersion,
   DisconnectReason,
   type WASocket,
   type WAMessage,
@@ -69,8 +70,18 @@ export class BotCore {
     const { state, saveCreds } = await useMultiFileAuthState(authFolder);
     this.saveCreds = saveCreds;
 
+    let waVersion: [number, number, number] | undefined;
+    try {
+      const latest = await fetchLatestBaileysVersion();
+      waVersion = latest.version;
+      console.log(`[${this.options.tenantId}] Versión de WhatsApp Web: ${waVersion.join('.')}`);
+    } catch (error) {
+      console.error(`[${this.options.tenantId}] No se pudo obtener la última versión de WhatsApp Web, uso la incluida`, error);
+    }
+
     const sock = makeWASocket({
       auth: state,
+      ...(waVersion ? { version: waVersion } : {}),
       logger: pino({ level: this.options.logLevel ?? 'silent' }),
       browser: ['MultiTenant-SaaS', 'Chrome', '1.0.0'],
       syncFullHistory: false,
