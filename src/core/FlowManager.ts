@@ -1,3 +1,7 @@
+import { spawn } from 'node:child_process';
+import pino from 'pino';
+import { downloadMediaMessage, type WAMessage, type WASocket } from '@whiskeysockets/baileys';
+import { edgeTts } from './EdgeTts.js';
 import type { BotCore } from './BotCore.js';
 import type { Plugin } from '../types.js';
 
@@ -37,6 +41,173 @@ export function typingDelayMs(length: number): number {
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
+// --- Notas de voz: transcribir el audio del cliente y responder con nota de voz ---
+// Transcripción: gratis con Groq (clave gratuita, sin tarjeta). Sin GROQ_API_KEY los audios se
+// ignoran igual que antes. Se apaga con TRANSCRIBE_AUDIO=off.
+// Respuesta en voz: apagada por defecto; se enciende con VOICE_REPLIES=on. Usa la voz clonada del
+// PC del dueño si CLONE_TTS_URL está configurada y responde; si no, la voz neural gratuita de
+// Microsoft Edge (sin clave). Si algo falla, se responde en texto.
+export const VOICE_MAX_INPUT_SECONDS = 120; // audios del cliente más largos se ignoran (control de costo)
+export const VOICE_MAX_REPLY_CHARS = 600;   // respuestas más largas salen en texto, no en voz
+const DEFAULT_TTS_VOICE = 'es-CO-GonzaloNeural'; // voces es-VE: es-VE-SebastianNeural, es-VE-PaolaNeural
+const API_TIMEOUT_MS = 30000;
+
+const envFlag = (name: string, fallback: boolean): boolean => {
+  const v = (process.env[name] ?? '').trim().toLowerCase();
+  if (!v) return fallback;
+  return !['off', 'false', '0', 'no'].includes(v);
+};
+const envValue = (name: string, fallback = ''): string => (process.env[name] ?? '').trim() || fallback;
+const groqKey = (): string => envValue('GROQ_API_KEY');
+const transcribeEnabled = (): boolean => !!groqKey() && envFlag('TRANSCRIBE_AUDIO', true);
+const voiceRepliesEnabled = (): boolean => envFlag('VOICE_REPLIES', false);
+
+const silentLogger = pino({ level: 'silent' });
+
+/** Descarga la nota de voz y la transcribe. Devuelve '' si no se pudo (nunca lanza). */
+async function transcribeIncoming(sock: WASocket, msg: WAMessage): Promise<string> {
+  try {
+    const audio = msg.message?.audioMessage;
+    if (!audio) return '';
+    if ((audio.seconds ?? 0) > VOICE_MAX_INPUT_SECONDS) return '';
+    const buffer = await downloadMediaMessage(msg, 'buffer', {}, {
+      logger: silentLogger,
+      reuploadRequest: sock.updateMediaMessage
+    });
+    return await transcribeAudioBuffer(buffer as Buffer, audio.mimetype ?? 'audio/ogg');
+  } catch (error) {
+    console.error('[voz] Error descargando el audio', error instanceof Error ? error.message : error);
+    return '';
+  }
+}
+
+/** Transcribe un audio con Groq (whisper, capa gratuita). Devuelve '' si falla (nunca lanza). */
+export async function transcribeAudioBuffer(buffer: Buffer, mimetype: string): Promise<string> {
+  try {
+    const form = new FormData();
+    form.append('model', envValue('STT_MODEL', 'whisper-large-v3-turbo'));
+    form.append('language', envValue('STT_LANGUAGE', 'es'));
+    form.append('response_format', 'json');
+    form.append('file', new Blob([new Uint8Array(buffer)], { type: mimetype }), 'audio.ogg');
+    const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${groqKey()}` },
+      body: form,
+      signal: AbortSignal.timeout(API_TIMEOUT_MS)
+    });
+    if (!res.ok) { console.error(`[voz] Transcripción falló: HTTP ${res.status}`); return ''; }
+    const data = (await res.json()) as { text?: unknown };
+    const out = typeof data.text === 'string' ? data.text.trim() : '';
+    console.log(`[voz] Audio transcrito (${out.length} caracteres)`);
+    return out;
+  } catch (error) {
+    console.error('[voz] Error transcribiendo el audio', error instanceof Error ? error.message : error);
+    return '';
+  }
+}
+
+/** Prepara el texto para que suene natural al leerlo en voz alta. */
+export function toSpokenText(text: string): string {
+  return text
+    .replace(/\p{Extended_Pictographic}/gu, '')
+    .replace(/^[ \t]*[•\-*][ \t]*/gm, '')
+    .replace(/[ \t]*\n+[ \t]*/g, '. ')
+    .replace(/([.:;?!¡¿])\s*\./g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/** Convierte cualquier audio a ogg opus mono 48 kHz (formato de nota de voz de WhatsApp). */
+export function toOggOpus(input: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const ff = spawn('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn',
+      '-ac', '1', '-ar', '48000', '-c:a', 'libopus', '-b:a', '32k', '-application', 'voip',
+      '-f', 'ogg', 'pipe:1'
+    ]);
+    const chunks: Buffer[] = [];
+    let errText = '';
+    const timer = setTimeout(() => { ff.kill('SIGKILL'); reject(new Error('ffmpeg: tiempo agotado')); }, 20000);
+    ff.stdout.on('data', (c: Buffer) => chunks.push(c));
+    ff.stderr.on('data', (c: Buffer) => { errText += c.toString(); });
+    ff.on('error', (e) => { clearTimeout(timer); reject(e); });
+    ff.on('close', (code) => {
+      clearTimeout(timer);
+      const out = Buffer.concat(chunks);
+      if (code === 0 && out.length > 0) resolve(out);
+      else reject(new Error(`ffmpeg salió con código ${code}: ${errText.slice(0, 200)}`));
+    });
+    ff.stdin.on('error', () => { /* si ffmpeg falla, 'close' informa el error */ });
+    ff.stdin.end(input);
+  });
+}
+
+/**
+ * Voz clonada: servicio que corre en el PC del dueño detrás de un túnel.
+ * Si no está configurado, está apagado o no responde a tiempo, devuelve null y se usa la neural.
+ */
+async function synthesizeClonedVoice(text: string): Promise<Buffer | null> {
+  const url = envValue('CLONE_TTS_URL');
+  if (!url) return null;
+  const timeoutMs = Number(envValue('CLONE_TTS_TIMEOUT_MS', '12000')) || 12000;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice: envValue('CLONE_TTS_VOICE', 'dueno') }),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (!res.ok) { console.error(`[voz] Voz clonada respondió HTTP ${res.status}; uso la neural`); return null; }
+    const audio = Buffer.from(await res.arrayBuffer());
+    if (audio.length === 0) return null;
+    console.log('[voz] Audio generado con la voz clonada');
+    return audio;
+  } catch (error) {
+    console.error('[voz] Voz clonada no disponible, uso la neural:', error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+/** Genera la voz (clonada si está disponible, si no la neural gratis) como ogg opus. */
+export async function synthesizeVoice(text: string): Promise<Buffer | null> {
+  const cloned = await synthesizeClonedVoice(text);
+  if (cloned) {
+    try { return await toOggOpus(cloned); } catch (error) {
+      console.error('[voz] No pude convertir la voz clonada:', error instanceof Error ? error.message : error);
+    }
+  }
+  try {
+    const mp3 = await edgeTts(text, envValue('TTS_VOICE', DEFAULT_TTS_VOICE), { rate: envValue('TTS_RATE', '+0%') });
+    return await toOggOpus(mp3);
+  } catch (error) {
+    console.error('[voz] Error generando la voz neural', error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+/** Intenta responder con nota de voz. Devuelve true solo si se envió; si no, el llamador responde en texto. */
+async function trySendVoice(sock: WASocket, jid: string, reply: string): Promise<boolean> {
+  const spoken = toSpokenText(reply);
+  if (!spoken || spoken.length > VOICE_MAX_REPLY_CHARS) return false;
+  const started = Date.now();
+  try { await sock.sendPresenceUpdate('recording', jid); } catch { /* ignorar */ }
+  try {
+    const ogg = await synthesizeVoice(spoken);
+    if (!ogg) return false;
+    if (humanizeEnabled()) {
+      const wait = MIN_DELAY_MS - (Date.now() - started);
+      if (wait > 0) await sleep(wait);
+    }
+    await sock.sendMessage(jid, { audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true });
+    return true;
+  } catch (error) {
+    console.error('[voz] Error enviando la nota de voz', error instanceof Error ? error.message : error);
+    return false;
+  } finally {
+    try { await sock.sendPresenceUpdate('paused', jid); } catch { /* ignorar */ }
+  }
+}
+
 export class FlowManager implements Plugin {
   name = 'FlowManager';
 
@@ -44,7 +215,12 @@ export class FlowManager implements Plugin {
 
   setup(bot: BotCore): void {
     bot.onMessage(async (sock, msg, helpers) => {
-      const text = helpers.getText().trim();
+      let text = helpers.getText().trim();
+      let viaVoice = false;
+      if (!text && msg.message?.audioMessage && transcribeEnabled()) {
+        text = await transcribeIncoming(sock, msg);
+        viaVoice = text.length > 0;
+      }
       if (!text) return false;
 
       if (text.toLowerCase() === '!ayuda') {
@@ -62,6 +238,7 @@ export class FlowManager implements Plugin {
         if (!matched) continue;
         const jid = msg.key.remoteJid!;
         const reply = personalize(rule.response, msg.pushName);
+        if (viaVoice && voiceRepliesEnabled() && await trySendVoice(sock, jid, reply)) return true;
         const human = humanizeEnabled();
         if (human) {
           // Reacción ocasional al mensaje recibido. Si algo falla, se ignora y se responde igual.
