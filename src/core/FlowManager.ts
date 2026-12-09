@@ -603,6 +603,23 @@ async function descargarSiFalta(ruta: string, url: string): Promise<boolean> {
       }
     }
   } catch { /* sin .b64: se intenta el binario */ }
+  // Los PDF grandes van partidos: <nombre>.part01.b64, part02.b64, ...
+  try {
+    let acumulado = '';
+    for (let i = 1; i <= 60; i += 1) {
+      const respuesta = await fetch(url + '.part' + String(i).padStart(2, '0') + '.b64');
+      if (!respuesta.ok) break;
+      acumulado += (await respuesta.text()).replace(/\s+$/, '');
+    }
+    if (acumulado) {
+      const datos = Buffer.from(acumulado, 'base64');
+      if (datos.length > 0) {
+        await mkdir(path.dirname(ruta), { recursive: true });
+        await writeFile(ruta, datos);
+        return true;
+      }
+    }
+  } catch { /* sin partes: se intenta el binario */ }
   try {
     const respuesta = await fetch(url);
     if (!respuesta.ok) throw new Error('HTTP ' + respuesta.status);
