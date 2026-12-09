@@ -56,11 +56,37 @@ export function createHttpApp(options: {
       uptimeSeconds: process.uptime(),
       voz: {
         respuestasEnVoz: flag('VOICE_REPLIES', false),
-        transcripcion: !!((process.env.GROQ_API_KEY ?? '').trim()) && flag('TRANSCRIBE_AUDIO', true),
+        transcripcion: flag('TRANSCRIBE_AUDIO', true),
+        motorTranscripcion: (process.env.GROQ_API_KEY ?? '').trim() ? 'groq' : 'whisper-local',
         vozClonada: !!((process.env.CLONE_TTS_URL ?? '').trim()),
         ffmpeg: hasFfmpeg()
       }
     });
+  });
+
+  // Prueba de transcripción: recibe el audio crudo y devuelve el texto, el tiempo y la RAM.
+  app.post('/api/tenants/:id/transcribe', async (req: Request, res: Response) => {
+    const started = Date.now();
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const audio = Buffer.concat(chunks);
+      if (audio.length === 0) {
+        res.status(400).json({ ok: false, error: 'sin audio' });
+        return;
+      }
+      const { transcribeAudioBuffer } = await import('./core/FlowManager.js');
+      const text = await transcribeAudioBuffer(audio, req.header('content-type') || 'audio/ogg');
+      res.json({
+        ok: text.length > 0,
+        text,
+        ms: Date.now() - started,
+        bytes: audio.length,
+        rssMb: Math.round(process.memoryUsage().rss / 1048576)
+      });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
   });
 
   // Autenticación para todas las rutas /api.
