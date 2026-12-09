@@ -4,6 +4,7 @@ import express, {
   type NextFunction
 } from 'express';
 
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,11 +32,34 @@ export function createHttpApp(options: {
   // está en la raíz del proyecto, ajusta esta ruta a tu estructura.
   app.use(express.static(path.resolve(process.cwd(), 'public')));
 
+  // Estado de las respuestas en voz, para diagnosticar sin mirar los logs.
+  const flag = (name: string, fallback: boolean): boolean => {
+    const v = (process.env[name] ?? '').trim().toLowerCase();
+    if (!v) return fallback;
+    return !['off', 'false', '0', 'no'].includes(v);
+  };
+  const hasFfmpeg = (() => {
+    let cached: boolean | null = null;
+    return () => {
+      if (cached === null) {
+        try { cached = spawnSync('ffmpeg', ['-version'], { timeout: 5000 }).status === 0; }
+        catch { cached = false; }
+      }
+      return cached;
+    };
+  })();
+
   // Comprobar que el servidor está vivo.
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
-      uptimeSeconds: process.uptime()
+      uptimeSeconds: process.uptime(),
+      voz: {
+        respuestasEnVoz: flag('VOICE_REPLIES', false),
+        transcripcion: !!((process.env.GROQ_API_KEY ?? '').trim()) && flag('TRANSCRIBE_AUDIO', true),
+        vozClonada: !!((process.env.CLONE_TTS_URL ?? '').trim()),
+        ffmpeg: hasFfmpeg()
+      }
     });
   });
 
