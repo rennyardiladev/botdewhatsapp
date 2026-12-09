@@ -491,6 +491,180 @@ const PETICIONES_CONCRETAS: Array<[string, RegExp]> = [
   ['precios_general', /\b(precio|precios|cuanto (vale|cuesta|salen?|esta|es)|a como (sale|salen|esta)|valor|tarifa|cotizacion|cuanto cobran)\b/]
 ];
 
+// Modelos del catalogo (74 en total, sacados de los PDF). Clave corta y distintiva -> intencion del audio.
+// El nombre del modelo ("el Milo", "el gato Milo", "el cojin de te amo") gana sobre catalogo,
+// precios y producto generico: el cliente ya dijo cual quiere.
+const MODELOS_RUTEO: Array<[string, string]> = [
+  ['cervical bienvenido a la familia', 'modelo_cervical_bienvenido_a_la_familia'],
+  ['cervicals futbols reals madrids', 'modelo_cervical_futbol_real_madrid'],
+  ['cervicals felizs cumples anos', 'modelo_cervical_feliz_cumple_anos'],
+  ['cervicals felizs dias mamas', 'modelo_cervical_feliz_dia_mama'],
+  ['cervical futbol real madrid', 'modelo_cervical_futbol_real_madrid'],
+  ['latas futbols reals madrids', 'modelo_lata_futbol_real_madrid'],
+  ['cervical feliz cumple anos', 'modelo_cervical_feliz_cumple_anos'],
+  ['bienvenido a la familia', 'modelo_corazon_bienvenido_a_la_familia'],
+  ['cervical feliz dia mama', 'modelo_cervical_feliz_dia_mama'],
+  ['lata futbol real madrid', 'modelo_lata_futbol_real_madrid'],
+  ['cervicals futbols argentinas', 'modelo_cervical_futbol_argentina'],
+  ['cervicals futbols barcelonas', 'modelo_cervical_futbol_barcelona'],
+  ['cervicals futbols colombias', 'modelo_cervical_futbol_colombia'],
+  ['cervicals futbols portugals', 'modelo_cervical_futbol_portugal'],
+  ['cervicals futbols brasils', 'modelo_cervical_futbol_brasil'],
+  ['cervical futbol argentina', 'modelo_cervical_futbol_argentina'],
+  ['cervical futbol barcelona', 'modelo_cervical_futbol_barcelona'],
+  ['cervicals eres especials', 'modelo_cervical_eres_especial'],
+  ['cervical futbol colombia', 'modelo_cervical_futbol_colombia'],
+  ['cervical futbol portugal', 'modelo_cervical_futbol_portugal'],
+  ['latas futbols argentinas', 'modelo_lata_futbol_argentina'],
+  ['latas futbols barcelonas', 'modelo_lata_futbol_barcelona'],
+  ['latas futbols portugals', 'modelo_lata_futbol_portugal'],
+  ['latas futbols colombias', 'modelo_lata_futbol_colombia'],
+  ['cervical eres especial', 'modelo_cervical_eres_especial'],
+  ['cervical futbol brasil', 'modelo_cervical_futbol_brasil'],
+  ['cervical mi felicidad', 'modelo_cervical_mi_felicidad'],
+  ['cervical lo lograstes', 'modelo_cervical_lo_lograstes'],
+  ['cervicals felizs dias', 'modelo_cervical_feliz_dia'],
+  ['latas futbols brasils', 'modelo_lata_futbol_brasil'],
+  ['lata futbol argentina', 'modelo_lata_futbol_argentina'],
+  ['lata futbol barcelona', 'modelo_lata_futbol_barcelona'],
+  ['lata futbol portugal', 'modelo_lata_futbol_portugal'],
+  ['lata futbol colombia', 'modelo_lata_futbol_colombia'],
+  ['cervical te extrano', 'modelo_cervical_te_extrano'],
+  ['cervical te quiero', 'modelo_cervical_te_quiero'],
+  ['cervical feliz dia', 'modelo_cervical_feliz_dia'],
+  ['cervical me gustas', 'modelo_cervical_me_gustas'],
+  ['lata futbol brasil', 'modelo_lata_futbol_brasil'],
+  ['felizs dias mamas', 'modelo_corazon_feliz_dia_mama'],
+  ['lata los simpsons', 'modelo_lata_los_simpsons'],
+  ['cervical eres tu', 'modelo_cervical_eres_tu'],
+  ['cervical te amo', 'modelo_cervical_te_amo'],
+  ['lata te extrano', 'modelo_lata_te_extrano'],
+  ['feliz dia mama', 'modelo_corazon_feliz_dia_mama'],
+  ['lata me gustas', 'modelo_lata_me_gustas'],
+  ['lata te amo', 'modelo_lata_te_amo'],
+  ['sam el oso', 'modelo_sam_el_oso'],
+  ['mia la osa', 'modelo_mia_la_osa'],
+  ['cervicals felicitaciones', 'modelo_cervical_felicitaciones'],
+  ['cervical felicitaciones', 'modelo_cervical_felicitaciones'],
+  ['latas felicitaciones', 'modelo_lata_felicitaciones'],
+  ['lata felicitaciones', 'modelo_lata_felicitaciones'],
+  ['felizs cumpleanos', 'modelo_corazon_feliz_cumpleanos'],
+  ['llaveros surtidos', 'modelo_llavero_surtidos'],
+  ['feliz cumpleanos', 'modelo_corazon_feliz_cumpleanos'],
+  ['llavero surtidos', 'modelo_llavero_surtidos'],
+  ['hoodies dragonas', 'modelo_hoodie_dragona'],
+  ['orejons conejos', 'modelo_orejon_conejo'],
+  ['orejons conejas', 'modelo_orejon_coneja'],
+  ['drakos dragons', 'modelo_drako_dragon'],
+  ['drinis dragons', 'modelo_drini_dragon'],
+  ['orejons perros', 'modelo_orejon_perro'],
+  ['orejons perras', 'modelo_orejon_perra'],
+  ['eres especials', 'modelo_corazon_eres_especial'],
+  ['cervicals tqms', 'modelo_cervical_tqm'],
+  ['hoodie dragona', 'modelo_hoodie_dragona'],
+  ['dodos conejos', 'modelo_dodo_conejo'],
+  ['bunys conejas', 'modelo_buny_coneja'],
+  ['ginos jirafas', 'modelo_gino_jirafa'],
+  ['jiras jirafas', 'modelo_jira_jirafa'],
+  ['orejon conejo', 'modelo_orejon_conejo'],
+  ['orejon coneja', 'modelo_orejon_coneja'],
+  ['kiras perras', 'modelo_kira_perra'],
+  ['nubes ovejas', 'modelo_nube_oveja'],
+  ['kimis ovejas', 'modelo_kimi_oveja'],
+  ['drako dragon', 'modelo_drako_dragon'],
+  ['drini dragon', 'modelo_drini_dragon'],
+  ['orejon perro', 'modelo_orejon_perro'],
+  ['orejon perra', 'modelo_orejon_perra'],
+  ['lo lograstes', 'modelo_corazon_lo_lograstes'],
+  ['cervical tqm', 'modelo_cervical_tqm'],
+  ['milos gatos', 'modelo_milo_gato'],
+  ['mimis gatas', 'modelo_mimi_gata'],
+  ['bubus monos', 'modelo_bubu_mono'],
+  ['lalas monas', 'modelo_lala_mona'],
+  ['dodo conejo', 'modelo_dodo_conejo'],
+  ['buny coneja', 'modelo_buny_coneja'],
+  ['maxs perros', 'modelo_max_perro'],
+  ['rocos toros', 'modelo_roco_toro'],
+  ['muras vacas', 'modelo_mura_vaca'],
+  ['gino jirafa', 'modelo_gino_jirafa'],
+  ['jira jirafa', 'modelo_jira_jirafa'],
+  ['felizs dias', 'modelo_corazon_feliz_dia'],
+  ['cumple anos', 'modelo_cervical_feliz_cumple_anos'],
+  ['kira perra', 'modelo_kira_perra'],
+  ['nube oveja', 'modelo_nube_oveja'],
+  ['kimi oveja', 'modelo_kimi_oveja'],
+  ['te extrano', 'modelo_corazon_te_extrano'],
+  ['latas tqms', 'modelo_lata_tqm'],
+  ['milo gato', 'modelo_milo_gato'],
+  ['mimi gata', 'modelo_mimi_gata'],
+  ['bubu mono', 'modelo_bubu_mono'],
+  ['lala mona', 'modelo_lala_mona'],
+  ['max perro', 'modelo_max_perro'],
+  ['roco toro', 'modelo_roco_toro'],
+  ['mura vaca', 'modelo_mura_vaca'],
+  ['te quiero', 'modelo_corazon_te_quiero'],
+  ['feliz dia', 'modelo_corazon_feliz_dia'],
+  ['me gustas', 'modelo_corazon_me_gustas'],
+  ['lata tqm', 'modelo_lata_tqm'],
+  ['eres tu', 'modelo_corazon_eres_tu'],
+  ['te amo', 'modelo_corazon_te_amo'],
+  ['felicidads', 'modelo_corazon_de_felicidad'],
+  ['argentinas', 'modelo_cuadrado_argentina'],
+  ['portugals', 'modelo_cuadrado_portugal'],
+  ['colombias', 'modelo_cuadrado_colombia'],
+  ['brasils', 'modelo_cuadrado_brasil'],
+  ['drako', 'modelo_drako_dragon'],
+  ['drini', 'modelo_drini_dragon'],
+  ['milo', 'modelo_milo_gato'],
+  ['mimi', 'modelo_mimi_gata'],
+  ['bubu', 'modelo_bubu_mono'],
+  ['lala', 'modelo_lala_mona'],
+  ['dodo', 'modelo_dodo_conejo'],
+  ['buny', 'modelo_buny_coneja'],
+  ['kira', 'modelo_kira_perra'],
+  ['roco', 'modelo_roco_toro'],
+  ['mura', 'modelo_mura_vaca'],
+  ['kimi', 'modelo_kimi_oveja'],
+  ['gino', 'modelo_gino_jirafa'],
+  ['jira', 'modelo_jira_jirafa'],
+  ['tqms', 'modelo_corazon_tqm'],
+  ['max', 'modelo_max_perro'],
+  ['sam', 'modelo_sam_el_oso'],
+  ['mia', 'modelo_mia_la_osa'],
+  ['tqm', 'modelo_corazon_tqm'],
+];
+
+// Cuatro modelos se llaman como un pais ("Cojin Cuadrado Colombia", "Cervical Futbol Brasil").
+// El pais solo cuenta si el mensaje dice de que familia es, para que "hacen envios a Colombia"
+// siga siendo pregunta de envios y no un modelo.
+const MODELOS_PAIS: Array<[string, string, string]> = [
+  ['colombia', 'cuadrado', 'modelo_cuadrado_colombia'],
+  ['colombia', 'cervical', 'modelo_cervical_futbol_colombia'],
+  ['colombia', 'lata', 'modelo_lata_futbol_colombia'],
+  ['argentina', 'cuadrado', 'modelo_cuadrado_argentina'],
+  ['argentina', 'cervical', 'modelo_cervical_futbol_argentina'],
+  ['argentina', 'lata', 'modelo_lata_futbol_argentina'],
+  ['brasil', 'cuadrado', 'modelo_cuadrado_brasil'],
+  ['brasil', 'cervical', 'modelo_cervical_futbol_brasil'],
+  ['brasil', 'lata', 'modelo_lata_futbol_brasil'],
+  ['portugal', 'cuadrado', 'modelo_cuadrado_portugal'],
+  ['portugal', 'cervical', 'modelo_cervical_futbol_portugal'],
+  ['portugal', 'lata', 'modelo_lata_futbol_portugal'],
+];
+
+function detectarModelo(texto: string): string | null {
+  // Si piden el catalogo o la lista de precios, manda el catalogo completo con los dos PDF.
+  if (/\b(catalog\w*|lista de precios|pdf)\b/.test(texto)) return null;
+  for (const par of MODELOS_PAIS) {
+    if (texto.indexOf(par[0]) >= 0 && texto.indexOf(par[1]) >= 0) return par[2];
+  }
+  for (const par of MODELOS_RUTEO) {
+    const re = new RegExp('(^|[^a-z0-9])' + par[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)');
+    if (re.test(texto)) return par[1];
+  }
+  return null;
+}
+
 function clasificarIntencion(entrada: string): string | null {
   const normal = normalizar(entrada);
   if (!normal) return null;
@@ -498,6 +672,10 @@ function clasificarIntencion(entrada: string): string | null {
   const conjunto = new Set(texto.split(' '));
   const filas = puntuar(texto, conjunto);
   const mejor = filas.length > 0 ? filas[0] : null;
+
+  // Nombrar un modelo del catalogo se contesta con ese modelo, antes de catalogo/precios/producto.
+  const modelo = detectarModelo(texto);
+  if (modelo) return modelo;
 
   // Si pregunta por descuento, gana el descuento aunque nombre una cantidad.
   const pideDescuento = /\b(descuento|descuentos|rebaja|rebajas|promocion|promociones|oferta|ofertas)\b/.test(texto);
@@ -615,14 +793,14 @@ async function cargarArchivosIntencion(dir: string): Promise<number> {
 }
 
 /** Version publicada de las intenciones; si cambia, el bot vuelve a bajarlas. */
-const VERSION_INTENCIONES = (process.env.INTENCIONES_VERSION ?? 'v3').trim() || 'v3';
+const VERSION_INTENCIONES = (process.env.INTENCIONES_VERSION ?? 'v4').trim() || 'v4';
 
 /** Cuantas notas de voz se esperan en el disco; si hay menos, se vuelve a bajar el paquete. */
-const AUDIOS_ESPERADOS = Number(process.env.INTENCIONES_AUDIOS ?? '568') || 568;
+const AUDIOS_ESPERADOS = Number(process.env.INTENCIONES_AUDIOS ?? '642') || 642;
 
 /** De donde sale el paquete (tar.gz con los .ogg adentro). Se puede cambiar con una variable de entorno. */
 /** El paquete vive como archivo del release "audios-560" del repo de archivos del negocio. */
-const PAQUETE_POR_DEFECTO = 'https://github.com/rennyardiladev/fabrica-peluches-assets/releases/download/audios-568/1-voz568.tar.gz';
+const PAQUETE_POR_DEFECTO = 'https://github.com/rennyardiladev/fabrica-peluches-assets/releases/download/audios-642/1-voz642.tar.gz';
 
 function paqueteIntenciones(): string {
   return (process.env.INTENCIONES_PAQUETE_URL ?? PAQUETE_POR_DEFECTO).trim();
@@ -843,6 +1021,9 @@ export class FlowManager implements Plugin {
         // Primero se lee el mensaje y se "graba" la respuesta: esa pausa inicial tambien es variable.
         await pausaHumana(RITMO_ANTES_MIN_MS, RITMO_ANTES_MAX_MS, 'antes de la nota de voz');
         const enviada = await enviarVozIntencion(sock, jidVoz, intencion);
+        console.log('[respuesta] intencion', intencion, 'voz', enviada ? 'ok' : 'fallo',
+          'texto', (intencion === 'catalogo_link' || (intencion === 'ubicacion' && !enviada)) ? 'si' : 'no',
+          'documentos', intencion === 'catalogo_link' ? 2 : 0);
         await presencia(sock, jidVoz, 'paused');
         // Pedir el catalogo o la ubicacion se contesta con la informacion completa, aunque falle la nota de voz.
         if (intencion === 'catalogo_link') {
@@ -1016,6 +1197,7 @@ async function maybeSendDocuments(sock: WASocket, jid: string, triggers: string[
       const { readFile } = await import('node:fs/promises');
       const datos = await readFile(documento.ruta);
       await sock.sendMessage(jid, { document: datos, mimetype: 'application/pdf', fileName: documento.nombre });
+      console.log('[docs] enviado', documento.nombre, datos.length, 'bytes');
     } catch (error) {
       console.error('[docs] No pude enviar', documento.ruta, error instanceof Error ? error.message : error);
     } finally {
@@ -1129,4 +1311,4 @@ async function prepararArchivos(): Promise<void> {
       console.log('[archivos] ok', ruta, info.size);
     } catch { /* ignorar */ }
   }
-          }
+}
